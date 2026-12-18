@@ -1,4 +1,5 @@
 import { PDFParse } from 'pdf-parse';
+import { extractTextFromPdfWithGemini } from './openAiService.js';
 
 function cleanPageText(raw) {
   return String(raw || '')
@@ -9,14 +10,45 @@ function cleanPageText(raw) {
     .trim();
 }
 
+function splitGeminiOcrPages(ocrText) {
+  const cleaned = cleanPageText(ocrText);
+  if (!cleaned) return [];
+
+  const sections = cleaned.split(/^---\s*PAGE\s+(\d+)\s*---\s*$/im);
+  if (sections.length <= 1) {
+    return [{ pageNumber: 1, text: cleaned }];
+  }
+
+  const pages = [];
+  const intro = cleanPageText(sections[0]);
+  if (intro) {
+    pages.push({ pageNumber: 1, text: intro });
+  }
+
+  for (let i = 1; i < sections.length; i += 2) {
+    const pageNumber = Number(sections[i]) || pages.length + 1;
+    const text = cleanPageText(sections[i + 1]);
+    if (text) {
+      pages.push({ pageNumber, text });
+    }
+  }
+
+  return pages.length ? pages : [{ pageNumber: 1, text: cleaned }];
+}
+
 /**
- * Extract plain text and per-page segments from a PDF buffer using pdf-parse v2.
+ * Extract plain text and per-page segments from a PDF buffer using pdf-parse v2,
+ * falling back to Gemini multimodal OCR for scanned/image-based PDFs.
  */
 export async function extractPdfContent(buffer) {
   const parser = new PDFParse({ data: buffer });
+  let fullText = '';
+  let pageCount = 1;
+  let pages = [];
+
   try {
     const result = await parser.getText();
-    const pages = Array.isArray(result.pages)
+    pages = Array.isArray(result.pages)
       ? result.pages
           .map((page, index) => ({
             pageNumber: Number(page.num) || index + 1,
@@ -25,18 +57,36 @@ export async function extractPdfContent(buffer) {
           .filter((page) => page.text.length > 0)
       : [];
 
-    const fullText = pages.length
+    fullText = pages.length
       ? pages.map((page) => page.text).join('\n\n')
       : cleanPageText(result.text);
-
-    return {
-      text: fullText,
-      pageCount: Number(result.total) || pages.length || 1,
-      pages,
-    };
+    pageCount = Number(result.total) || pages.length || 1;
+  } catch {
+    fullText = '';
+    pages = [];
   } finally {
     await parser.destroy().catch(() => {});
   }
+
+  if (!fullText || fullText.length < 20) {
+    const ocrText = await extractTextFromPdfWithGemini(buffer);
+    if (ocrText) {
+      const ocrPages = splitGeminiOcrPages(ocrText);
+      return {
+        text: ocrPages.map((page) => page.text).join('\n\n'),
+        pageCount: Math.max(pageCount, ocrPages.length, 1),
+        pages: ocrPages,
+        ocrUsed: true,
+      };
+    }
+  }
+
+  return {
+    text: fullText,
+    pageCount,
+    pages,
+    ocrUsed: false,
+  };
 }
 
 /**

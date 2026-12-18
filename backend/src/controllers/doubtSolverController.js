@@ -35,7 +35,7 @@ export const uploadPdfForDoubtSolver = async (req, res, next) => {
       if (!extractedText) {
         return res.status(422).json({
           success: false,
-          message: 'No readable text could be extracted from this PDF. Please upload a text-based PDF.',
+          message: 'No readable text could be extracted from this PDF (even after OCR). Please upload a clearer or text-based PDF.',
         });
       }
     } else {

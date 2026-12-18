@@ -222,3 +222,66 @@ export async function transcribeAudioWithGemini({ buffer, mimeType = 'audio/webm
   }
   return text;
 }
+
+/**
+ * Extract readable text / OCR from a scanned or image-based PDF using Gemini multimodal understanding.
+ * Returns plain text (with optional --- PAGE N --- markers) or empty string when unavailable/blank.
+ */
+export async function extractTextFromPdfWithGemini(buffer) {
+  if (!config.googleApiKey || !buffer || buffer.length < 256) return '';
+
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+    config.geminiModel,
+  )}:generateContent?key=${encodeURIComponent(config.googleApiKey)}`;
+
+  try {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: AbortSignal.timeout(45000),
+      body: JSON.stringify({
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              {
+                text: [
+                  'Extract and transcribe all readable text, headings, bullet points, equations, and important table/diagram labels from this PDF document.',
+                  'Separate pages with a line containing "--- PAGE <number> ---" when multiple pages exist.',
+                  'Do not add commentary or invent content. If the document is completely blank or unreadable, reply with an empty string.',
+                ].join(' '),
+              },
+              {
+                inlineData: {
+                  mimeType: 'application/pdf',
+                  data: buffer.toString('base64'),
+                },
+              },
+            ],
+          },
+        ],
+        generationConfig: {
+          temperature: 0.1,
+          maxOutputTokens: 8192,
+        },
+      }),
+    });
+
+    if (!response.ok) {
+      return '';
+    }
+
+    const result = await response.json();
+    const text = (result.candidates?.[0]?.content?.parts || [])
+      .map((p) => p.text || '')
+      .join('')
+      .trim();
+
+    if (!text || /^(blank|empty|no readable text|none|\.+)$/i.test(text)) {
+      return '';
+    }
+    return text;
+  } catch {
+    return '';
+  }
+}
