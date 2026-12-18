@@ -13,6 +13,7 @@ import {
   FileText,
   Flag,
   ClipboardList,
+  Video,
 } from "lucide-react"
 
 export const roleMeta = {
@@ -49,6 +50,7 @@ export const navByRole = {
     { label: "Knowledge Base", icon: BookOpen, href: "/knowledge-base" },
     { label: "AI Quizzes", icon: Brain, badge: "3", href: "/ai-quizzes" },
     { label: "Teachers", icon: Users, href: "/teachers" },
+    { label: "Live Classes", icon: Video, badge: "LIVE", href: "/live-classes" },
     { label: "Study Groups", icon: MessagesSquare, href: "/study-groups" },
     { label: "Analytics", icon: BarChart3, href: "/analytics" },
     { label: "Achievements", icon: Trophy, href: "/achievements" },
@@ -58,6 +60,7 @@ export const navByRole = {
     { label: "Dashboard", icon: LayoutDashboard, href: "/teacher" },
     { label: "My Content", icon: FileText, href: "/teacher/content" },
     { label: "Session Requests", icon: CalendarClock, badge: "4", href: "/teacher/session-requests" },
+    { label: "Live Classes", icon: Video, badge: "LIVE", href: "/teacher/live-classes" },
     { label: "Students", icon: Users, href: "/teacher/students" },
     { label: "Recommendations", icon: Sparkles, badge: "AI", href: "/teacher/recommendations" },
     { label: "Reviews", icon: Trophy, href: "/teacher/reviews" },

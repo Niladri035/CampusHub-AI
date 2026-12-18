@@ -128,6 +128,48 @@ const resourceSchema = new mongoose.Schema(
   { timestamps: true },
 );
 
+const liveSessionSchema = new mongoose.Schema(
+  {
+    sessionId: { type: String, required: true, unique: true, index: true },
+    roomCode: { type: String, required: true, unique: true, index: true },
+    title: { type: String, required: true },
+    subject: { type: String, default: 'General' },
+    hostId: { type: String, required: true },
+    hostName: { type: String, required: true },
+    hostRole: { type: String, default: 'teacher' },
+    status: { type: String, enum: ['live', 'ended'], default: 'live' },
+    startedAt: { type: String, default: () => new Date().toISOString() },
+    endedAt: { type: String, default: null },
+    retentionDays: { type: Number, default: 3 },
+    expiresAt: { type: Date, required: true, index: true },
+    transcript: { type: Array, default: [] },
+    chatMessages: { type: Array, default: [] },
+    aiSummary: { type: String, default: '' },
+    recording: { type: Object, default: null },
+  },
+  { timestamps: true },
+);
+
+const sessionRequestSchema = new mongoose.Schema(
+  {
+    requestId: { type: String, required: true, unique: true, index: true },
+    studentId: { type: String, required: true, index: true },
+    studentName: { type: String, required: true },
+    studentInitials: { type: String, default: 'ST' },
+    studentEmail: { type: String, default: '' },
+    teacherId: { type: String, required: true, index: true },
+    teacherName: { type: String, required: true },
+    teacherEmail: { type: String, default: '' },
+    slot: { type: String, required: true },
+    topic: { type: String, default: 'Course doubt clearing' },
+    status: { type: String, enum: ['Pending', 'Accepted', 'Declined'], default: 'Pending' },
+    liveSessionId: { type: String, default: null },
+    roomCode: { type: String, default: null },
+    bookedAt: { type: String, default: () => new Date().toISOString() },
+  },
+  { timestamps: true },
+);
+
 export const UserModel = mongoose.models.User || mongoose.model('User', userSchema);
 export const SessionModel = mongoose.models.Session || mongoose.model('Session', sessionSchema);
 export const AuditLogModel = mongoose.models.AuditLog || mongoose.model('AuditLog', auditLogSchema);
@@ -136,3 +178,5 @@ export const StudentWorkspaceModel = mongoose.models.StudentWorkspace || mongoos
 export const QuizModel = mongoose.models.Quiz || mongoose.model('Quiz', quizSchema);
 export const StudyGroupModel = mongoose.models.StudyGroup || mongoose.model('StudyGroup', studyGroupSchema);
 export const ResourceModel = mongoose.models.Resource || mongoose.model('Resource', resourceSchema);
+export const LiveSessionModel = mongoose.models.LiveSession || mongoose.model('LiveSession', liveSessionSchema);
+export const SessionRequestModel = mongoose.models.SessionRequest || mongoose.model('SessionRequest', sessionRequestSchema);

@@ -1,15 +1,18 @@
 import {
   createQuizRecord,
+  createSessionRequestRecord,
   createStudyGroupRecord,
   findQuizById,
   findStudyGroupById,
   getStudentWorkspace,
   listQuizzes,
+  listSessionRequests,
   listStudyGroups,
   saveStudentWorkspace,
   saveStudyGroupRecord,
 } from '../data/persistence.js';
-import { updatePersistedUser } from '../data/usersStore.js';
+import { computeInitials, listAllUsers, updatePersistedUser } from '../data/usersStore.js';
+import { notifyUser } from '../services/liveSignalingService.js';
 import {
   createResource,
   getResourcePdfFile,
@@ -23,6 +26,7 @@ const teachers = [
   {
     id: 'teacher-meera',
     name: 'Dr. Meera Iyer',
+    email: 'm.iyer@faculty.univ.edu',
     initials: 'MI',
     department: 'Computer Science',
     subjects: ['Algorithms', 'Data Structures', 'Discrete Math'],
@@ -36,6 +40,7 @@ const teachers = [
   {
     id: 'teacher-rohan',
     name: 'Prof. R. Sharma',
+    email: 'r.sharma@faculty.univ.edu',
     initials: 'RS',
     department: 'Computer Science',
     subjects: ['DBMS', 'SQL', 'Data Warehousing'],
@@ -49,6 +54,7 @@ const teachers = [
   {
     id: 'teacher-anil',
     name: 'Prof. A. Kumar',
+    email: 'a.kumar@faculty.univ.edu',
     initials: 'AK',
     department: 'Computer Science',
     subjects: ['Computer Networks', 'Network Security', 'OSI Model'],
@@ -60,6 +66,28 @@ const teachers = [
     availableSlots: ['Wed - 2:00 PM', 'Fri - 12:00 PM'],
   },
 ];
+
+async function getAllAvailableTeachers() {
+  const users = await listAllUsers();
+  const byEmail = new Map(teachers.map((t) => [t.email.toLowerCase(), t]));
+  const registeredTeachers = users
+    .filter((u) => u.role === 'teacher' && u.status === 'active' && !byEmail.has(u.email.toLowerCase()))
+    .map((u) => ({
+      id: String(u.id),
+      name: u.name,
+      email: u.email,
+      initials: u.initials || computeInitials(u.name),
+      department: u.department || 'Faculty Member',
+      subjects: ['Course Mentoring', 'Doubt Solving'],
+      rating: 4.8,
+      reviews: 12,
+      studentsHelped: 25,
+      sessions: 10,
+      bio: `${u.name} is available for live 1-on-1 doubt solving sessions.`,
+      availableSlots: ['Today - 4:00 PM', 'Tomorrow - 11:00 AM'],
+    }));
+  return [...teachers, ...registeredTeachers];
+}
 
 const weeklyHours = [
   { day: 'Mon', hours: 2.5 },
@@ -147,6 +175,19 @@ export const getDashboard = async (req, res, next) => {
   try {
     const user = req.user;
     const workspace = await getStudentWorkspace(user);
+    const studentRequests = await listSessionRequests({ studentId: user.id });
+    const upcomingSessions = studentRequests
+      .filter((r) => r.status !== 'Declined')
+      .map((r) => ({
+        id: r.id,
+        teacherId: r.teacherId,
+        teacherName: r.teacherName,
+        slot: r.slot,
+        topic: r.topic,
+        status: r.status,
+        roomCode: r.roomCode || null,
+        bookedAt: r.bookedAt,
+      }));
     const profile = {
       id: user.userCode || String(user.id),
       name: user.name,
@@ -167,7 +208,7 @@ export const getDashboard = async (req, res, next) => {
         weakTopics: workspace.weakTopics || [],
         revisionPlan: workspace.revisionPlan || [],
         recentActivity: (workspace.recentActivity || []).slice(0, 5),
-        upcomingSessions: (workspace.bookedSessions || []).filter((s) => s.status !== 'cancelled'),
+        upcomingSessions,
         stats: {
           streak: `${profile.streakDays} days`,
           quizzesTaken: profile.quizzesTaken,
@@ -428,26 +469,31 @@ export const submitQuiz = async (req, res, next) => {
   }
 };
 
-export const getTeachers = (req, res) => {
-  const search = String(req.query.search || '').toLowerCase();
-  const subject = String(req.query.subject || '').toLowerCase();
-  const availableOnly = req.query.availableOnly === 'true';
-  const result = teachers.filter((teacher) => {
-    const matchesSearch = !search || `${teacher.name} ${teacher.department} ${teacher.subjects.join(' ')}`.toLowerCase().includes(search);
-    const matchesSubject = !subject || teacher.subjects.some((item) => item.toLowerCase().includes(subject));
-    const matchesAvailability = !availableOnly || teacher.availableSlots.length > 0;
-    return matchesSearch && matchesSubject && matchesAvailability;
-  });
-  return res.json({
-    success: true,
-    data: result.map((teacher) => ({ ...teacher, isAvailable: teacher.availableSlots.length > 0 })),
-  });
+export const getTeachers = async (req, res, next) => {
+  try {
+    const search = String(req.query.search || '').toLowerCase();
+    const subject = String(req.query.subject || '').toLowerCase();
+    const availableOnly = req.query.availableOnly === 'true';
+    const allTeachers = await getAllAvailableTeachers();
+    const result = allTeachers.filter((teacher) => {
+      const matchesSearch = !search || `${teacher.name} ${teacher.department} ${teacher.subjects.join(' ')}`.toLowerCase().includes(search);
+      const matchesSubject = !subject || teacher.subjects.some((item) => item.toLowerCase().includes(subject));
+      const matchesAvailability = !availableOnly || teacher.availableSlots.length > 0;
+      return matchesSearch && matchesSubject && matchesAvailability;
+    });
+    return res.json({
+      success: true,
+      data: result.map((teacher) => ({ ...teacher, isAvailable: teacher.availableSlots.length > 0 })),
+    });
+  } catch (error) {
+    return next(error);
+  }
 };
 
 export const getTeacherSessions = async (req, res, next) => {
   try {
-    const workspace = await getStudentWorkspace(req.user);
-    return res.json({ success: true, data: workspace.bookedSessions || [] });
+    const requests = await listSessionRequests({ studentId: req.user.id });
+    return res.json({ success: true, data: requests });
   } catch (error) {
     return next(error);
   }
@@ -456,7 +502,10 @@ export const getTeacherSessions = async (req, res, next) => {
 export const bookTeacherSession = async (req, res, next) => {
   try {
     const { teacherId, slot, topic } = req.body || {};
-    const teacher = teachers.find((item) => item.id === String(teacherId));
+    const allTeachers = await getAllAvailableTeachers();
+    const teacher = allTeachers.find(
+      (item) => item.id === String(teacherId) || item.email?.toLowerCase() === String(teacherId).toLowerCase(),
+    );
     if (!teacher) return fail(res, 404, 'Teacher was not found.');
     if (!isNonEmptyString(slot, 100) || !teacher.availableSlots.includes(slot)) {
       return fail(res, 400, 'Choose an available time slot for this teacher.');
@@ -466,14 +515,23 @@ export const bookTeacherSession = async (req, res, next) => {
     }
 
     const newBooking = {
-      id: `booking-${Date.now()}`,
+      id: `req-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      studentId: String(req.user.id),
+      studentName: req.user.name,
+      studentInitials: req.user.initials || computeInitials(req.user.name),
+      studentEmail: req.user.email,
       teacherId: teacher.id,
       teacherName: teacher.name,
+      teacherEmail: teacher.email || '',
       slot,
       topic: typeof topic === 'string' && topic.trim() ? topic.trim() : 'Course doubt clearing',
       bookedAt: new Date().toISOString(),
-      status: 'requested',
+      status: 'Pending',
+      liveSessionId: null,
+      roomCode: null,
     };
+
+    await createSessionRequestRecord(newBooking);
 
     const workspace = await getStudentWorkspace(req.user);
     workspace.bookedSessions = workspace.bookedSessions || [];
@@ -481,6 +539,12 @@ export const bookTeacherSession = async (req, res, next) => {
     addActivity(workspace, `Requested a session with ${teacher.name}`, 'session');
     addNotification(workspace, 'session', 'Session request sent', `${teacher.name} will review your request for ${slot}.`);
     await saveStudentWorkspace(req.user.id, workspace);
+
+    // Push real-time event to the teacher's active browser tab
+    notifyUser(
+      { email: teacher.email || null, userId: teacher.id, role: 'teacher' },
+      { type: 'session-request', request: newBooking },
+    );
 
     return res.status(201).json({ success: true, data: newBooking });
   } catch (error) {

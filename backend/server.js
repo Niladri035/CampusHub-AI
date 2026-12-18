@@ -1,14 +1,19 @@
 import express from 'express';
+import http from 'node:http';
 import cors from 'cors';
 import { config } from './src/config/index.js';
 import { ensurePersistenceInitialized } from './src/data/persistence.js';
 import { ensurePineconeIndex } from './src/services/pineconeService.js';
 import { ensureResourcesLoaded } from './src/services/knowledgeBaseService.js';
+import { attachLiveSignalingServer } from './src/services/liveSignalingService.js';
+import { purgeExpiredLiveSessions } from './src/controllers/liveSessionController.js';
 import healthRoutes from './src/routes/healthRoutes.js';
 import authRoutes from './src/routes/authRoutes.js';
 import doubtSolverRoutes from './src/routes/doubtSolverRoutes.js';
 import studentRoutes from './src/routes/studentRoutes.js';
+import teacherRoutes from './src/routes/teacherRoutes.js';
 import adminRoutes from './src/routes/adminRoutes.js';
+import liveSessionRoutes from './src/routes/liveSessionRoutes.js';
 import { errorHandler } from './src/middleware/errorHandler.js';
 
 const app = express();
@@ -53,7 +58,9 @@ app.use('/api', healthRoutes);
 app.use('/api/auth', authRoutes);
 app.use('/api/doubt-solver', doubtSolverRoutes);
 app.use('/api/student', studentRoutes);
+app.use('/api/teacher', teacherRoutes);
 app.use('/api/admin', adminRoutes);
+app.use('/api/live-sessions', liveSessionRoutes);
 
 app.use('/api/*', (req, res) => {
   res.status(404).json({
@@ -73,9 +80,18 @@ export async function initializeBackend() {
 if (process.env.NODE_ENV !== 'test') {
   ensurePersistenceInitialized()
     .then(() => {
-      app.listen(config.port, () => {
-        console.log(`CampusHub API server running on port ${config.port}.`);
+      const httpServer = http.createServer(app);
+      attachLiveSignalingServer(httpServer);
+
+      httpServer.listen(config.port, () => {
+        console.log(`CampusHub API + Live WebRTC Signaling running on port ${config.port}.`);
       });
+
+      purgeExpiredLiveSessions().catch(() => {});
+      setInterval(() => {
+        purgeExpiredLiveSessions().catch(() => {});
+      }, 30 * 60 * 1000).unref();
+
       ensurePineconeIndex()
         .then(() => ensureResourcesLoaded())
         .then(() => {

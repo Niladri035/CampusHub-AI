@@ -4,10 +4,12 @@ import { fileURLToPath } from 'node:url';
 import { connectDatabase, isMongoConnected } from '../config/db.js';
 import {
   AuditLogModel,
+  LiveSessionModel,
   ModerationItemModel,
   QuizModel,
   ResourceModel,
   SessionModel,
+  SessionRequestModel,
   StudentWorkspaceModel,
   StudyGroupModel,
   UserModel,
@@ -38,6 +40,8 @@ function createInitialMemoryState() {
     studyGroups: createSeedStudyGroups(),
     resources: createSeedResources(),
     workspaces: {}, // userId -> workspace
+    liveSessions: [],
+    sessionRequests: [],
   };
 }
 
@@ -64,6 +68,8 @@ function loadMemoryFromDisk() {
         ...parsed,
         revokedTokens: parsed.revokedTokens || {},
         workspaces: parsed.workspaces || {},
+        liveSessions: parsed.liveSessions || [],
+        sessionRequests: parsed.sessionRequests || [],
       };
     } else {
       persistMemoryToDisk();
@@ -521,6 +527,162 @@ export async function updateResourceRecord(id, updates) {
     return doc ? { ...doc, id: doc.resourceId } : null;
   }
   const item = memoryState.resources.find((r) => r.id === id);
+  if (!item) return null;
+  Object.assign(item, updates);
+  persistMemoryToDisk();
+  return item;
+}
+
+// ─── Live Video Sessions & S3 Recaps ─────────────────────────────────────────
+
+export async function listLiveSessionRecords() {
+  await ensurePersistenceInitialized();
+  if (isMongoConnected()) {
+    const docs = await LiveSessionModel.find().sort({ createdAt: -1 }).lean();
+    return docs.map((d) => ({
+      ...d,
+      id: d.sessionId,
+      expiresAt: d.expiresAt instanceof Date ? d.expiresAt.toISOString() : d.expiresAt,
+    }));
+  }
+  return memoryState.liveSessions;
+}
+
+export async function findLiveSessionById(idOrCode) {
+  await ensurePersistenceInitialized();
+  const needle = String(idOrCode || '').trim();
+  if (!needle) return null;
+
+  if (isMongoConnected()) {
+    const doc = await LiveSessionModel.findOne({
+      $or: [{ sessionId: needle }, { roomCode: needle.toUpperCase() }],
+    }).lean();
+    return doc
+      ? {
+          ...doc,
+          id: doc.sessionId,
+          expiresAt: doc.expiresAt instanceof Date ? doc.expiresAt.toISOString() : doc.expiresAt,
+        }
+      : null;
+  }
+
+  return (
+    memoryState.liveSessions.find(
+      (s) => s.id === needle || s.roomCode.toUpperCase() === needle.toUpperCase(),
+    ) || null
+  );
+}
+
+export async function createLiveSessionRecord(session) {
+  await ensurePersistenceInitialized();
+  if (isMongoConnected()) {
+    const { id, ...rest } = session;
+    await LiveSessionModel.create({
+      sessionId: id,
+      ...rest,
+      expiresAt: new Date(session.expiresAt),
+    });
+    return session;
+  }
+  memoryState.liveSessions.unshift(session);
+  persistMemoryToDisk();
+  return session;
+}
+
+export async function saveLiveSessionRecord(session) {
+  await ensurePersistenceInitialized();
+  if (isMongoConnected()) {
+    const { id, _id, __v, createdAt, updatedAt, ...rest } = session;
+    await LiveSessionModel.findOneAndUpdate(
+      { sessionId: id },
+      {
+        $set: {
+          ...rest,
+          expiresAt: new Date(session.expiresAt),
+        },
+      },
+    );
+    return session;
+  }
+  const idx = memoryState.liveSessions.findIndex((s) => s.id === session.id);
+  if (idx !== -1) memoryState.liveSessions[idx] = session;
+  persistMemoryToDisk();
+  return session;
+}
+
+export async function deleteLiveSessionRecord(id) {
+  await ensurePersistenceInitialized();
+  if (isMongoConnected()) {
+    const doc = await LiveSessionModel.findOneAndDelete({ sessionId: id }).lean();
+    return doc ? { ...doc, id: doc.sessionId } : null;
+  }
+  const idx = memoryState.liveSessions.findIndex((s) => s.id === id);
+  if (idx === -1) return null;
+  const [deleted] = memoryState.liveSessions.splice(idx, 1);
+  persistMemoryToDisk();
+  return deleted;
+}
+
+// ─── Teacher-Student Session Requests ────────────────────────────────────────
+
+export async function listSessionRequests({ teacherEmail = null, teacherId = null, studentId = null } = {}) {
+  await ensurePersistenceInitialized();
+  if (isMongoConnected()) {
+    const query = {};
+    if (studentId) query.studentId = String(studentId);
+    if (teacherEmail || teacherId) {
+      query.$or = [
+        ...(teacherEmail ? [{ teacherEmail: teacherEmail.toLowerCase() }] : []),
+        ...(teacherId ? [{ teacherId: String(teacherId) }] : []),
+      ];
+    }
+    const docs = await SessionRequestModel.find(query).sort({ createdAt: -1 }).lean();
+    return docs.map((d) => ({ ...d, id: d.requestId }));
+  }
+
+  return memoryState.sessionRequests.filter((req) => {
+    if (studentId && String(req.studentId) !== String(studentId)) return false;
+    if (teacherEmail || teacherId) {
+      const matchEmail = teacherEmail && req.teacherEmail?.toLowerCase() === teacherEmail.toLowerCase();
+      const matchId = teacherId && String(req.teacherId) === String(teacherId);
+      if (!matchEmail && !matchId) return false;
+    }
+    return true;
+  });
+}
+
+export async function findSessionRequestById(id) {
+  await ensurePersistenceInitialized();
+  if (isMongoConnected()) {
+    const doc = await SessionRequestModel.findOne({ requestId: id }).lean();
+    return doc ? { ...doc, id: doc.requestId } : null;
+  }
+  return memoryState.sessionRequests.find((r) => r.id === id) || null;
+}
+
+export async function createSessionRequestRecord(requestObj) {
+  await ensurePersistenceInitialized();
+  if (isMongoConnected()) {
+    const { id, ...rest } = requestObj;
+    await SessionRequestModel.create({ requestId: id, ...rest });
+    return requestObj;
+  }
+  memoryState.sessionRequests.unshift(requestObj);
+  persistMemoryToDisk();
+  return requestObj;
+}
+
+export async function updateSessionRequestRecord(id, updates) {
+  await ensurePersistenceInitialized();
+  if (isMongoConnected()) {
+    const doc = await SessionRequestModel.findOneAndUpdate(
+      { requestId: id },
+      { $set: updates },
+      { new: true },
+    ).lean();
+    return doc ? { ...doc, id: doc.requestId } : null;
+  }
+  const item = memoryState.sessionRequests.find((r) => r.id === id);
   if (!item) return null;
   Object.assign(item, updates);
   persistMemoryToDisk();

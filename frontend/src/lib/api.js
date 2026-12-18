@@ -515,6 +515,85 @@ export const api = {
     },
   },
 
+  liveSessions: {
+    list: () => request("/live-sessions"),
+    create: (payload) =>
+      request("/live-sessions", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }),
+    get: (id) => request(`/live-sessions/${encodeURIComponent(id)}`),
+    end: (id) =>
+      request(`/live-sessions/${encodeURIComponent(id)}/end`, {
+        method: "POST",
+      }),
+    remove: (id) =>
+      request(`/live-sessions/${encodeURIComponent(id)}`, {
+        method: "DELETE",
+      }),
+    addTranscript: (id, text) =>
+      request(`/live-sessions/${encodeURIComponent(id)}/transcript`, {
+        method: "POST",
+        body: JSON.stringify({ text }),
+      }),
+    transcribeAudio: (id, audioBlob) => {
+      const formData = new FormData();
+      formData.append("audio", audioBlob, "speech.webm");
+      return request(`/live-sessions/${encodeURIComponent(id)}/transcribe-audio`, {
+        method: "POST",
+        body: formData,
+        isFormData: true,
+      });
+    },
+    sendChat: (id, text) =>
+      request(`/live-sessions/${encodeURIComponent(id)}/chat`, {
+        method: "POST",
+        body: JSON.stringify({ text }),
+      }),
+    askAi: (id, payload) =>
+      request(`/live-sessions/${encodeURIComponent(id)}/ai-doubt`, {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }),
+    uploadRecording: (id, blob, { retentionDays = 3, durationSec = 0 } = {}) => {
+      const formData = new FormData();
+      const ext = blob.type?.includes("mp4") ? "mp4" : "webm";
+      formData.append("video", blob, `${id}.${ext}`);
+      formData.append("retentionDays", String(retentionDays));
+      formData.append("durationSec", String(durationSec));
+      return request(`/live-sessions/${encodeURIComponent(id)}/recording`, {
+        method: "POST",
+        body: formData,
+        isFormData: true,
+      });
+    },
+    getPlaybackUrl: (id) => request(`/live-sessions/${encodeURIComponent(id)}/recording/url`),
+    fetchRecordingBlob: async (id) => {
+      const token = getStoredAuth()?.token;
+      const res = await fetch(`${API_BASE}/live-sessions/${encodeURIComponent(id)}/recording/stream`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (!res.ok) {
+        throw new Error(`Could not load recording (${res.status})`);
+      }
+      return res.blob();
+    },
+  },
+
+  // Teacher API
+  teacher: {
+    getSessionRequests: () => request("/teacher/session-requests"),
+    updateSessionRequestStatus: (id, status) =>
+      request(`/teacher/session-requests/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        body: JSON.stringify({ status }),
+      }),
+    startLiveFromRequest: (id) =>
+      request(`/teacher/session-requests/${encodeURIComponent(id)}/start-live`, {
+        method: "POST",
+      }),
+  },
+
   // Admin API
   admin: {
     getOverview: () => request("/admin/overview"),

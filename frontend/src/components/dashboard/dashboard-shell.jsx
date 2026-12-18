@@ -10,6 +10,7 @@ import { NotificationsView } from "./notifications-view"
 import { KnowledgeBaseView } from "./knowledge-base-view"
 import { AiQuizzesView } from "./ai-quizzes-view"
 import { TeachersView } from "./teachers-view"
+import { LiveClassesView } from "./live-classes-view"
 import { StudyGroupsView } from "./study-groups-view"
 import { AnalyticsView } from "./analytics-view"
 import { AchievementsView } from "./achievements-view"
@@ -39,11 +40,15 @@ export function DashboardShell({ initialTab, demoRole }) {
     studentId: authUser?.userCode || fallbackMeta.studentId,
   }
   const [overrideTab, setOverrideTab] = useState(null)
+  const [autoJoinCode, setAutoJoinCode] = useState("")
   const [sidebarOpen, setSidebarOpen] = useState(true)
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false)
   const [knowledgeSearch, setKnowledgeSearch] = useState("")
 
-  const handleNavigate = (tab) => {
+  const handleNavigate = (tab, options = {}) => {
+    if (options?.roomCode) {
+      setAutoJoinCode(options.roomCode)
+    }
     setOverrideTab(tab)
   }
 
@@ -65,6 +70,7 @@ export function DashboardShell({ initialTab, demoRole }) {
     if (pathname === "/teacher") return "Dashboard"
     if (pathname === "/teacher/content") return "My Content"
     if (pathname === "/teacher/session-requests") return "Session Requests"
+    if (pathname === "/teacher/live-classes") return "Live Classes"
     if (pathname === "/teacher/students") return "Students"
     if (pathname === "/teacher/recommendations") return "Recommendations"
     if (pathname === "/teacher/reviews") return "Reviews"
@@ -74,6 +80,7 @@ export function DashboardShell({ initialTab, demoRole }) {
     if (pathname === "/knowledge-base") return "Knowledge Base"
     if (pathname === "/ai-quizzes") return "AI Quizzes"
     if (pathname === "/teachers") return activeRole === "admin" ? "User Management" : "Teachers"
+    if (pathname === "/live-classes") return "Live Classes"
     if (pathname === "/study-groups") return "Study Groups"
     if (pathname === "/analytics") return activeRole === "admin" ? "Reports" : "Analytics"
     if (pathname === "/achievements") return "Achievements"
@@ -125,9 +132,17 @@ export function DashboardShell({ initialTab, demoRole }) {
             <AiQuizzesView onNavigate={handleNavigate} />
           )}
 
+          {/* ─── LIVE VIDEO CLASSES & AI RECAP ─── */}
+          {activeTab === "Live Classes" && (
+            <LiveClassesView
+              autoJoinCode={autoJoinCode}
+              onAutoJoined={() => setAutoJoinCode("")}
+            />
+          )}
+
           {/* ─── FACULTY & TEACHERS (Student / Teacher) ─── */}
           {(activeTab === "Teachers" || activeTab === "Students") && activeRole === "student" && (
-            <TeachersView />
+            <TeachersView onNavigate={handleNavigate} />
           )}
 
           {/* ─── STUDY GROUPS (Student / Teacher) ─── */}

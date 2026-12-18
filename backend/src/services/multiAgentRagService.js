@@ -27,31 +27,80 @@ function classifyIntent(question) {
   return 'general';
 }
 
-function buildSearchQueries(question, history = []) {
+function extractTranscriptKeywords(transcriptEntries = []) {
+  const stopWords = new Set([
+    'about', 'also', 'and', 'are', 'because', 'been', 'being', 'can', 'class', 'could',
+    'did', 'does', 'doing', 'explain', 'for', 'from', 'have', 'here', 'how', 'into',
+    'just', 'like', 'mean', 'more', 'need', 'now', 'okay', 'please', 'right', 'said',
+    'say', 'saying', 'should', 'sir', 'some', 'student', 'teacher', 'tell', 'that',
+    'the', 'their', 'them', 'then', 'there', 'these', 'they', 'this', 'those', 'today',
+    'topic', 'understand', 'very', 'want', 'was', 'were', 'what', 'when', 'where',
+    'which', 'who', 'why', 'will', 'with', 'would', 'you', 'your',
+  ]);
+  const recentText = transcriptEntries
+    .slice(-12)
+    .map((t) => t.text || '')
+    .join(' ');
+  const tokens = recentText.toLowerCase().match(/[a-z0-9]{3,}/g) || [];
+  const freq = new Map();
+  for (const token of tokens) {
+    if (stopWords.has(token)) continue;
+    freq.set(token, (freq.get(token) || 0) + 1);
+  }
+  return [...freq.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 6)
+    .map(([word]) => word);
+}
+
+function buildSearchQueries(question, history = [], transcriptEntries = [], sessionMeta = null) {
   const clean = question.trim();
   const prevUser = [...history]
     .reverse()
     .find((m) => m?.role === 'user' && typeof m?.content === 'string' && m.content.trim() !== clean);
 
-  const webQuery =
-    clean.length < 28 && prevUser
-      ? `${prevUser.content.trim()} ${clean}`.slice(0, 180)
-      : clean.slice(0, 180);
+  const refersToLiveDiscussion =
+    clean.length < 36 ||
+    /\b(this|that|it|above|sir|teacher|student|lecture|class|discussed|said|told|explained|previous|recent)\b/i.test(clean);
+
+  const transcriptTerms = extractTranscriptKeywords(transcriptEntries);
+  const subjectPrefix = sessionMeta?.subject ? `${sessionMeta.subject} ` : '';
+
+  let enrichedQuery = clean;
+  if (refersToLiveDiscussion && transcriptTerms.length > 0) {
+    enrichedQuery = `${subjectPrefix}${transcriptTerms.join(' ')} ${clean}`.trim();
+  } else if (clean.length < 28 && prevUser) {
+    enrichedQuery = `${prevUser.content.trim()} ${clean}`;
+  } else if (sessionMeta?.subject && !clean.toLowerCase().includes(sessionMeta.subject.toLowerCase())) {
+    enrichedQuery = `${sessionMeta.subject} ${clean}`;
+  }
 
   return {
-    vectorQuery: webQuery,
-    webQuery,
+    vectorQuery: enrichedQuery.slice(0, 220),
+    webQuery: enrichedQuery.slice(0, 220),
   };
 }
 
 /**
  * Agent 1: Planner Agent
- * Analyzes user intent, incorporates conversation context, and plans retrieval queries.
+ * Analyzes user intent, incorporates Teacher + Student live transcript context, and plans retrieval queries.
  */
-async function runPlannerAgent({ question, history, resourceId, includeWeb }) {
+async function runPlannerAgent({
+  question,
+  history,
+  resourceId,
+  includeWeb,
+  transcriptEntries = [],
+  sessionMeta = null,
+}) {
   const startedAt = Date.now();
   const intent = classifyIntent(question);
-  const { vectorQuery, webQuery } = buildSearchQueries(question, history);
+  const { vectorQuery, webQuery } = buildSearchQueries(
+    question,
+    history,
+    transcriptEntries,
+    sessionMeta,
+  );
 
   return {
     intent,
@@ -61,7 +110,7 @@ async function runPlannerAgent({ question, history, resourceId, includeWeb }) {
       agent: 'Planner Agent',
       status: 'completed',
       durationMs: Date.now() - startedAt,
-      summary: `Classified as "${intent}"${resourceId ? ' · scoped to selected PDF' : ''}${includeWeb ? ' · web enabled' : ' · PDF/notes only'}`,
+      summary: `Intent "${intent}"${transcriptEntries.length ? ` · ${transcriptEntries.length} live transcript line(s)` : ''}${includeWeb ? ' · web context enabled' : ''}`,
     },
   };
 }
@@ -100,7 +149,7 @@ async function runPdfRetrieverAgent({ vectorQuery, resourceId }) {
 
 /**
  * Agent 3: Web Research Agent
- * Searches live web references for additional verification and up-to-date context.
+ * Searches live web browser sources for verification and expanded academic context.
  */
 async function runWebResearchAgent({ webQuery, includeWeb }) {
   const startedAt = Date.now();
@@ -130,11 +179,12 @@ async function runWebResearchAgent({ webQuery, includeWeb }) {
   };
 }
 
-function buildFollowUpSuggestions(question, intent, sources, webSources) {
+function buildFollowUpSuggestions(question, intent, sources, webSources, transcriptEntries = []) {
   const topicHint =
     sources[0]?.subject && sources[0].subject !== 'Uploaded PDF'
       ? sources[0].subject
-      : sources[0]?.title || webSources[0]?.title || 'this topic';
+      : webSources[0]?.title ||
+        (transcriptEntries.length ? 'the live discussion' : 'this topic');
 
   const list = [];
   if (intent !== 'code_and_steps') {
@@ -147,65 +197,96 @@ function buildFollowUpSuggestions(question, intent, sources, webSources) {
   return list.slice(0, 3);
 }
 
-function formatStructuredFallbackAnswer({ question, intent, sources, webSources, followUps }) {
+function formatTranscriptContext(transcriptEntries = []) {
+  return transcriptEntries
+    .slice(-40)
+    .map((entry, idx) => {
+      const roleLabel = String(entry.role || 'participant').toUpperCase();
+      return `[T${idx + 1}] [${roleLabel} - ${entry.speaker}]: ${entry.text}`;
+    })
+    .join('\n');
+}
+
+function formatStructuredFallbackAnswer({
+  question,
+  intent,
+  sources,
+  webSources,
+  transcriptEntries = [],
+  followUps,
+}) {
+  const hasTranscript = transcriptEntries.length > 0;
   const hasPdf = sources.length > 0;
   const hasWeb = webSources.length > 0;
 
-  if (!hasPdf && !hasWeb) {
+  if (!hasTranscript && !hasPdf && !hasWeb) {
     return [
       '## Direct Answer',
-      `I could not find matching material for **"${question}"** in your uploaded PDFs, course notes, or live web references.`,
+      `I could not find matching material for **"${question}"** in the live transcript, uploaded notes, or live web references.`,
       '',
       '## What You Can Try Next',
-      '- Upload the relevant **PDF or lecture notes** using the upload button below.',
-      '- Enable **Web Search** if you want live reference lookup.',
-      '- Rephrase your question with more specific keywords or technical terms.',
+      '- Speak or add points to the **Teacher / Student Transcript** so AI has live class context.',
+      '- Keep **Web Search** enabled for live web reference lookup.',
+      '- Rephrase your question with specific technical keywords.',
     ].join('\n');
   }
 
-  const directLead = hasPdf
-    ? `${sources[0].snippet} [1]`
-    : `${webSources[0].snippet} [W1]`;
+  const directLead = hasTranscript
+    ? `Based on the live discussion between **${transcriptEntries.at(-1).speaker}** and participants (${transcriptEntries.at(-1).text}) [T${transcriptEntries.length}]${hasWeb ? `, cross-checked with **${webSources[0].title}** [W1]` : ''}.`
+    : hasPdf
+      ? `${sources[0].snippet} [1]`
+      : `${webSources[0].snippet} [W1]`;
 
-  const lines = [
-    '## Direct Answer',
-    directLead,
-    '',
-  ];
+  const lines = ['## Direct Answer', directLead, ''];
+
+  if (hasTranscript) {
+    lines.push('## From Live Teacher & Student Transcript');
+    transcriptEntries.slice(-8).forEach((entry, index) => {
+      const roleTag = entry.role === 'teacher' ? 'Teacher' : 'Student';
+      lines.push(`- **[T${index + 1}] ${roleTag} (${entry.speaker}):** ${entry.text}`);
+    });
+    lines.push('');
+  }
 
   if (intent === 'comparison' && (hasPdf || hasWeb)) {
     lines.push(
       '## Comparison Overview',
       '| Source Type | Reference | Key Point |',
       '| --- | --- | --- |',
-      ...sources.map((s, i) => `| PDF / Notes [${i + 1}] | ${s.title} (p.${s.page}) | ${s.snippet.slice(0, 140).replace(/\|/g, '/')} |`),
-      ...webSources.map((w, i) => `| Web [W${i + 1}] | ${w.title} | ${w.snippet.slice(0, 140).replace(/\|/g, '/')} |`),
+      ...sources.map(
+        (s, i) =>
+          `| PDF / Notes [${i + 1}] | ${s.title} (p.${s.page}) | ${s.snippet.slice(0, 140).replace(/\|/g, '/')} |`,
+      ),
+      ...webSources.map(
+        (w, i) =>
+          `| Web [W${i + 1}] | ${w.title} | ${w.snippet.slice(0, 140).replace(/\|/g, '/')} |`,
+      ),
       '',
     );
   }
 
-  if (hasPdf) {
-    lines.push('## From Your Uploaded PDF & Course Notes');
-    sources.forEach((source, index) => {
-      lines.push(`- **[${index + 1}] ${source.title} (Page / Section ${source.page}):** ${source.snippet}`);
-    });
-    lines.push('');
-  }
-
   if (hasWeb) {
-    lines.push('## Additional Web Context');
+    lines.push('## Web Context');
     webSources.forEach((item, index) => {
       lines.push(`- **[W${index + 1}] [${item.title}](${item.url}):** ${item.snippet}`);
     });
     lines.push('');
   }
 
-  lines.push('## Key Takeaways');
   if (hasPdf) {
-    lines.push(`- Primary grounded evidence comes from **${sources[0].title}** (Section/Page ${sources[0].page}).`);
+    lines.push('## Supporting PDF & Course Notes');
+    sources.forEach((source, index) => {
+      lines.push(`- **[${index + 1}] ${source.title} (Page / Section ${source.page}):** ${source.snippet}`);
+    });
+    lines.push('');
+  }
+
+  lines.push('## Key Takeaways');
+  if (hasTranscript) {
+    lines.push(`- Grounded in **${transcriptEntries.length}** live Teacher & Student transcript line(s).`);
   }
   if (hasWeb) {
-    lines.push(`- Cross-referenced with **${webSources.length}** live web source(s) for broader context.`);
+    lines.push(`- Enriched with **${webSources.length}** live web source(s) for accurate definitions & examples.`);
   }
   lines.push(`- Follow-up ideas: ${followUps.map((f) => `*${f}*`).join(' · ')}`);
 
@@ -214,13 +295,30 @@ function formatStructuredFallbackAnswer({ question, intent, sources, webSources,
 
 /**
  * Agent 4: Synthesizer & Verifier Agent
- * Generates a ChatGPT / Gemini-style structured Markdown answer grounded in PDF + Web context.
+ * Generates a ChatGPT / Gemini-style structured Markdown answer grounded primarily in
+ * Live Teacher + Student Transcript and Live Web Context (plus PDF notes when available).
  */
-async function runSynthesizerAgent({ question, history, plan, pdfResult, webResult }) {
+async function runSynthesizerAgent({
+  question,
+  history,
+  plan,
+  pdfResult,
+  webResult,
+  transcriptEntries = [],
+  liveContextText = '',
+}) {
   const startedAt = Date.now();
   const { sources } = pdfResult;
   const { webSources } = webResult;
-  const followUps = buildFollowUpSuggestions(question, plan.intent, sources, webSources);
+  const followUps = buildFollowUpSuggestions(
+    question,
+    plan.intent,
+    sources,
+    webSources,
+    transcriptEntries,
+  );
+
+  const transcriptBlock = formatTranscriptContext(transcriptEntries);
 
   const pdfContext = sources
     .map((s, i) => `[${i + 1}] ${s.title} (${s.subject}, Page/Section ${s.page}): ${s.snippet}`)
@@ -235,26 +333,33 @@ async function runSynthesizerAgent({ question, history, plan, pdfResult, webResu
     .map((m) => `${m.role === 'user' ? 'Student' : 'Assistant'}: ${String(m.content || '').slice(0, 400)}`)
     .join('\n');
 
+  const isLiveSession = Boolean(liveContextText || transcriptEntries.length);
+
   const systemPrompt = [
     'You are CampusHub Multi-Agent Synthesizer, an expert academic tutor.',
+    isLiveSession
+      ? 'This question comes from a LIVE VIDEO CLASS. Use the Live Teacher + Student Transcript (`[T1]`, `[T2]`, ...) AND Live Web Search Context (`[W1]`, `[W2]`, ...) as the primary context to answer accurately, supplemented by course notes (`[1]`, `[2]`, ...) if relevant.'
+      : 'Use uploaded PDF/course-note context (`[1]`, `[2]`, ...) and Live Web Search Context (`[W1]`, `[W2]`, ...) to answer accurately.',
     'Produce answers formatted clearly in clean Markdown just like ChatGPT or Gemini:',
     '- Start with `## Direct Answer` (2–3 crisp sentences).',
     '- Continue with `## Detailed Explanation` using clear subheadings, numbered steps, or bullet points with **bold key terms**.',
     '- Include a Markdown table when comparing concepts, or fenced code blocks (```lang) / worked examples when helpful.',
     '- End with `## Key Takeaways` (2–4 concise bullets).',
-    '- Cite uploaded PDF/course-note facts inline as [1], [2], etc. and web facts as [W1], [W2], etc. Never fabricate citations.',
+    '- Cite live transcript statements inline as [T1], [T2], web facts as [W1], [W2], and PDF/note facts as [1], [2]. Never fabricate citations.',
   ].join('\n');
 
   const userPrompt = [
+    liveContextText ? `Live Class Metadata:\n${liveContextText}\n` : '',
+    transcriptBlock ? `Live Teacher & Student Transcript (Primary Context):\n${transcriptBlock}\n` : '',
     recentHistory ? `Recent Conversation:\n${recentHistory}\n` : '',
     `Question Intent: ${plan.intent}`,
     `Current Question: ${question}`,
     '',
+    'Live Web Browser Search Context:',
+    webContext || 'None retrieved.',
+    '',
     'Uploaded PDF / Course-Note Context:',
     pdfContext || 'None found.',
-    '',
-    'Web Research Context:',
-    webContext || 'None retrieved.',
   ]
     .filter(Boolean)
     .join('\n');
@@ -279,6 +384,7 @@ async function runSynthesizerAgent({ question, history, plan, pdfResult, webResu
       intent: plan.intent,
       sources,
       webSources,
+      transcriptEntries,
       followUps,
     });
 
@@ -291,10 +397,10 @@ async function runSynthesizerAgent({ question, history, plan, pdfResult, webResu
       status: 'completed',
       durationMs: Date.now() - startedAt,
       summary: generated
-        ? 'Synthesized structured ChatGPT/Gemini-style answer via LLM + RAG citations'
+        ? `Synthesized structured answer from ${transcriptEntries.length ? 'Live Transcript + ' : ''}Web + RAG citations`
         : llmFallbackReason
           ? `Used structured RAG Markdown synthesis (LLM unavailable: ${llmFallbackReason})`
-          : 'Synthesized structured Markdown answer from retrieved PDF & Web evidence',
+          : 'Synthesized structured Markdown answer from retrieved Transcript & Web evidence',
     },
   };
 }
@@ -307,8 +413,18 @@ export async function solveWithMultiAgentRag({
   history = [],
   resourceId = null,
   includeWeb = true,
+  liveContextText = '',
+  transcriptEntries = [],
+  sessionMeta = null,
 }) {
-  const plan = await runPlannerAgent({ question, history, resourceId, includeWeb });
+  const plan = await runPlannerAgent({
+    question,
+    history,
+    resourceId,
+    includeWeb,
+    transcriptEntries,
+    sessionMeta,
+  });
 
   const [pdfResult, webResult] = await Promise.all([
     runPdfRetrieverAgent({ vectorQuery: plan.vectorQuery, resourceId }),
@@ -321,17 +437,23 @@ export async function solveWithMultiAgentRag({
     plan,
     pdfResult,
     webResult,
+    transcriptEntries,
+    liveContextText,
   });
 
   const confidence =
-    pdfResult.confidence ||
-    (webResult.webSources.length > 0 ? 64 : 0);
+    transcriptEntries.length > 0 && webResult.webSources.length > 0
+      ? Math.max(85, pdfResult.confidence)
+      : transcriptEntries.length > 0
+        ? Math.max(76, pdfResult.confidence)
+        : pdfResult.confidence || (webResult.webSources.length > 0 ? 64 : 0);
 
   return {
     query: question,
     intent: plan.intent,
     answer: synthesized.answer,
     followUps: synthesized.followUps,
+    transcriptSources: transcriptEntries.slice(-8),
     sources: pdfResult.sources,
     webSources: webResult.webSources,
     confidence,
@@ -344,4 +466,52 @@ export async function solveWithMultiAgentRag({
       synthesized.trace,
     ],
   };
+}
+
+export async function summarizeLiveSession(session) {
+  const transcriptLines = (session.transcript || [])
+    .slice(-50)
+    .map((t) => `[${String(t.role || 'participant').toUpperCase()} - ${t.speaker}]: ${t.text}`)
+    .join('\n');
+  const chatLines = (session.chatMessages || [])
+    .slice(-25)
+    .map((c) => `[${c.senderName} (${c.kind || 'chat'})]: ${String(c.text || '').slice(0, 220)}`)
+    .join('\n');
+
+  const promptBody = [
+    `Session Title: ${session.title}`,
+    `Subject: ${session.subject}`,
+    `Host: ${session.hostName}`,
+    transcriptLines ? `\nTeacher & Student Transcript:\n${transcriptLines}` : '',
+    chatLines ? `\nDiscussion & AI Q&A:\n${chatLines}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  let generated = null;
+  try {
+    generated = await createChatCompletion({
+      system:
+        'Summarize an academic live video class into clean Markdown for student recap: `## Session Overview`, `## Key Concepts Covered`, `## Student Questions & Clarifications`, and `## Action Items & Revision Tips`.',
+      user: promptBody,
+      maxTokens: 700,
+    });
+  } catch {
+    generated = null;
+  }
+
+  if (generated) return generated;
+
+  return [
+    '## Session Overview',
+    `**${session.title}** (${session.subject}) hosted by **${session.hostName}**.`,
+    '',
+    '## Key Concepts Covered',
+    ...(session.transcript?.length
+      ? session.transcript.slice(0, 10).map((t) => `- **${t.role === 'teacher' ? 'Teacher' : 'Student'} (${t.speaker}):** ${t.text}`)
+      : [`- Live session discussion on **${session.subject}** — ${session.title}.`]),
+    '',
+    '## Revision Tip',
+    '- Replay the stored video recording and use the integrated AI Doubt Bot to clarify any topic.',
+  ].join('\n');
 }

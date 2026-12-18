@@ -7,6 +7,7 @@ import {
   Search,
   Star,
   Users,
+  Video,
 } from "lucide-react"
 import { Card } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
@@ -14,6 +15,13 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import { api } from "@/lib/api"
+import { useAuth } from "@/lib/auth"
+
+function getEventsWsUrl(token) {
+  const apiBase = (import.meta.env.VITE_API_BASE_URL || "http://localhost:5000/api").replace(/\/api\/?$/, "")
+  const wsBase = apiBase.replace(/^http/i, "ws")
+  return `${wsBase}/ws/events?token=${encodeURIComponent(token)}`
+}
 
 const avatarTones = ["bg-primary", "bg-accent text-accent-foreground", "bg-violet-500"]
 
@@ -80,7 +88,8 @@ function BookingModal({ teacher, onClose, onConfirm }) {
   )
 }
 
-export function TeachersView() {
+export function TeachersView({ onNavigate }) {
+  const { token } = useAuth()
   const [teachers, setTeachers] = useState([])
   const [sessions, setSessions] = useState([])
   const [search, setSearch] = useState("")
@@ -109,7 +118,36 @@ export function TeachersView() {
 
   useEffect(() => {
     loadData()
-  }, [loadData])
+    const interval = setInterval(async () => {
+      try {
+        const sessionResponse = await api.student.getTeacherSessions()
+        if (Array.isArray(sessionResponse?.data)) setSessions(sessionResponse.data)
+      } catch {}
+    }, 10000)
+
+    let ws = null
+    if (token) {
+      ws = new WebSocket(getEventsWsUrl(token))
+      ws.onmessage = (event) => {
+        try {
+          const msg = JSON.parse(event.data)
+          if (msg.type === "session-request-updated" && msg.request) {
+            setSessions((current) => {
+              const exists = current.some((s) => s.id === msg.request.id)
+              return exists
+                ? current.map((s) => (s.id === msg.request.id ? msg.request : s))
+                : [msg.request, ...current]
+            })
+          }
+        } catch {}
+      }
+    }
+
+    return () => {
+      clearInterval(interval)
+      if (ws) ws.close()
+    }
+  }, [loadData, token])
 
   const departments = useMemo(() => ["All", ...new Set(teachers.map((teacher) => teacher.department))], [teachers])
   const filtered = teachers.filter((teacher) => {
@@ -126,8 +164,16 @@ export function TeachersView() {
   return (
     <div className="mx-auto max-w-5xl space-y-6">
       <div className="flex flex-col justify-between gap-4 rounded-3xl bg-gradient-to-br from-primary/10 via-card to-accent/15 p-5 sm:flex-row sm:items-center md:p-7">
-        <div className="flex items-center gap-3"><span className="flex size-11 items-center justify-center rounded-2xl bg-primary/10 text-primary"><Users className="size-5" /></span><div><h1 className="font-display text-2xl font-bold">Faculty & mentors</h1><p className="text-sm text-muted-foreground">Find a subject expert and request a one-on-one session.</p></div></div>
-        <Badge className="self-start border-0 bg-accent/20 text-accent-foreground sm:self-auto">{teachers.filter((teacher) => teacher.isAvailable).length} with open slots</Badge>
+        <div className="flex items-center gap-3"><span className="flex size-11 items-center justify-center rounded-2xl bg-primary/10 text-primary"><Users className="size-5" /></span><div><h1 className="font-display text-2xl font-bold">Faculty &amp; mentors</h1><p className="text-sm text-muted-foreground">Find a subject expert, request a session, or join a live video classroom.</p></div></div>
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          <Badge className="border-0 bg-accent/20 text-accent-foreground">{teachers.filter((teacher) => teacher.isAvailable).length} with open slots</Badge>
+          {onNavigate && (
+            <Button size="sm" onClick={() => onNavigate("Live Classes")} className="gap-1.5">
+              <Video className="size-4" />
+              Live Video Classes
+            </Button>
+          )}
+        </div>
       </div>
 
       {error && <div role="alert" className="flex items-center justify-between gap-3 rounded-xl border border-destructive/20 bg-destructive/5 px-4 py-3 text-sm text-destructive"><span>{error}</span><Button size="sm" variant="outline" onClick={loadData}>Retry</Button></div>}
@@ -140,8 +186,26 @@ export function TeachersView() {
       {loading ? <div className="space-y-3" role="status" aria-label="Loading teachers">{[1, 2, 3].map((item) => <div key={item} className="skeleton-shimmer h-36 rounded-2xl" />)}</div> : <div className="space-y-3">{filtered.map((teacher) => <TeacherCard key={teacher.id} teacher={teacher} onBook={setBookingTeacher} />)}{!filtered.length && <Card className="p-10 text-center"><Users className="mx-auto size-9 text-muted-foreground/50" /><p className="mt-3 font-semibold">No teachers match those filters</p><p className="mt-1 text-sm text-muted-foreground">Try a different search or department.</p></Card>}</div>}
 
       <Card>
-        <div className="flex items-center justify-between px-6"><div><h2 className="font-display text-lg font-semibold">My session requests</h2><p className="text-xs text-muted-foreground">Requests are demo-only and reset when the backend restarts.</p></div><CalendarClock className="size-5 text-primary" /></div>
-        <div className="space-y-2 px-6 pb-6">{sessions.length ? sessions.map((session) => <div key={session.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-muted/40 p-3"><div><p className="text-sm font-semibold">{session.teacherName} · {session.topic}</p><p className="text-xs text-muted-foreground">{session.slot}</p></div><Badge variant="secondary">{session.status}</Badge></div>) : <p className="text-sm text-muted-foreground">You have not requested a session yet.</p>}</div>
+        <div className="flex items-center justify-between px-6"><div><h2 className="font-display text-lg font-semibold">My session requests</h2><p className="text-xs text-muted-foreground">Live updates appear automatically when your teacher responds or starts a live call.</p></div><CalendarClock className="size-5 text-primary" /></div>
+        <div className="space-y-2 px-6 pb-6">
+          {sessions.length ? sessions.map((session) => (
+            <div key={session.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-muted/40 p-3">
+              <div>
+                <p className="text-sm font-semibold">{session.teacherName} · {session.topic}</p>
+                <p className="text-xs text-muted-foreground">{session.slot}</p>
+              </div>
+              <div className="flex items-center gap-2">
+                <Badge variant={session.status === "Accepted" ? "default" : "secondary"}>{session.status}</Badge>
+                {session.roomCode && onNavigate && (
+                  <Button size="sm" onClick={() => onNavigate("Live Classes", { roomCode: session.roomCode })} className="gap-1.5">
+                    <Video className="size-3.5" />
+                    Join {session.roomCode}
+                  </Button>
+                )}
+              </div>
+            </div>
+          )) : <p className="text-sm text-muted-foreground">You have not requested a session yet.</p>}
+        </div>
       </Card>
       {bookingTeacher && <BookingModal teacher={bookingTeacher} onClose={() => setBookingTeacher(null)} onConfirm={bookSession} />}
     </div>

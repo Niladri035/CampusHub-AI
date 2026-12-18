@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useState } from "react"
 import {
   ArrowDownToLine,
   ArrowRight,
@@ -16,6 +16,7 @@ import {
   Star,
   TrendingUp,
   Users,
+  Video,
   X,
 } from "lucide-react"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
@@ -24,6 +25,8 @@ import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { StatCard } from "./stat-card"
+import { api } from "@/lib/api"
+import { useAuth } from "@/lib/auth"
 
 const initialRequests = [
   { id: 1, name: "Aarav Sharma", initials: "AS", topic: "Dynamic Programming doubt", when: "Today · 4:00 PM", status: "Pending" },
@@ -117,7 +120,25 @@ function EmptyState({ icon: Icon, title, description }) {
   )
 }
 
-function DashboardHome({ requests, onNavigate, onUpdateRequest }) {
+function normalizeTeacherRequest(req) {
+  return {
+    id: req.id,
+    name: req.studentName || req.name || "Student",
+    initials: req.studentInitials || req.initials || "ST",
+    topic: req.topic || "Course doubt clearing",
+    when: req.slot || req.when || "Open slot",
+    status: req.status || "Pending",
+    roomCode: req.roomCode || null,
+  }
+}
+
+function getEventsWsUrl(token) {
+  const apiBase = (import.meta.env.VITE_API_BASE_URL || "http://localhost:5000/api").replace(/\/api\/?$/, "")
+  const wsBase = apiBase.replace(/^http/i, "ws")
+  return `${wsBase}/ws/events?token=${encodeURIComponent(token)}`
+}
+
+function DashboardHome({ requests, onNavigate, onUpdateRequest, onStartLive }) {
   const pendingCount = requests.filter((request) => request.status === "Pending").length
   return (
     <div className="space-y-6">
@@ -150,7 +171,7 @@ function DashboardHome({ requests, onNavigate, onUpdateRequest }) {
           </div>
           <div className="mt-4 divide-y divide-border">
             {requests.filter((request) => request.status === "Pending").slice(0, 3).map((request) => (
-              <RequestRow key={request.id} request={request} onUpdate={onUpdateRequest} compact />
+              <RequestRow key={request.id} request={request} onUpdate={onUpdateRequest} onStartLive={onStartLive} compact />
             ))}
             {!pendingCount && <div className="px-5 pb-5"><EmptyState icon={CheckCircle2} title="All caught up" description="There are no pending session requests right now." /></div>}
           </div>
@@ -188,7 +209,7 @@ function DashboardHome({ requests, onNavigate, onUpdateRequest }) {
   )
 }
 
-function RequestRow({ request, onUpdate, compact = false }) {
+function RequestRow({ request, onUpdate, onStartLive, compact = false }) {
   const statusStyles = {
     Accepted: "bg-accent/20 text-accent-foreground",
     Declined: "bg-muted text-muted-foreground",
@@ -203,16 +224,31 @@ function RequestRow({ request, onUpdate, compact = false }) {
       </div>
       <span className="flex items-center gap-1.5 text-xs text-muted-foreground"><Clock3 className="size-3.5" />{request.when}</span>
       {request.status === "Pending" ? (
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <Button size="sm" className="gap-1" onClick={() => onUpdate(request.id, "Accepted")}><Check className="size-3.5" />Accept</Button>
+          {onStartLive && (
+            <Button size="sm" variant="secondary" className="gap-1" onClick={() => onStartLive(request.id)}>
+              <Video className="size-3.5" /> Start Live
+            </Button>
+          )}
           <Button size="sm" variant="outline" aria-label={`Decline request from ${request.name}`} onClick={() => onUpdate(request.id, "Declined")}><X className="size-3.5" /></Button>
         </div>
-      ) : <Badge className={`border-0 ${statusStyles[request.status]}`}>{request.status}</Badge>}
+      ) : (
+        <div className="flex items-center gap-2">
+          <Badge className={`border-0 ${statusStyles[request.status]}`}>{request.status}</Badge>
+          {request.status === "Accepted" && onStartLive && (
+            <Button size="sm" variant="outline" className="gap-1" onClick={() => onStartLive(request.id, request.roomCode)}>
+              <Video className="size-3.5" />
+              {request.roomCode ? `Join ${request.roomCode}` : "Start Live Call"}
+            </Button>
+          )}
+        </div>
+      )}
     </div>
   )
 }
 
-function SessionRequests({ requests, onUpdate }) {
+function SessionRequests({ requests, onUpdate, onStartLive }) {
   const [filter, setFilter] = useState("All")
   const visible = filter === "All" ? requests : requests.filter((request) => request.status === filter)
   return (
@@ -221,10 +257,10 @@ function SessionRequests({ requests, onUpdate }) {
         {["All", "Pending", "Accepted", "Declined"].map((item) => <Button key={item} size="sm" variant={filter === item ? "default" : "outline"} onClick={() => setFilter(item)}>{item}{item === "Pending" ? ` (${requests.filter((request) => request.status === item).length})` : ""}</Button>)}
       </div>
       <Card className="gap-0">
-        {visible.map((request) => <div key={request.id} className="border-b border-border last:border-0"><RequestRow request={request} onUpdate={onUpdate} /></div>)}
+        {visible.map((request) => <div key={request.id} className="border-b border-border last:border-0"><RequestRow request={request} onUpdate={onUpdate} onStartLive={onStartLive} /></div>)}
         {!visible.length && <div className="p-5"><EmptyState icon={CalendarClock} title="No requests here" description={`There are no ${filter.toLowerCase()} requests at the moment.`} /></div>}
       </Card>
-      <p className="text-xs text-muted-foreground">Accepting or declining updates this demo workspace only.</p>
+      <p className="text-xs text-muted-foreground">Live student requests arrive here automatically in real time.</p>
     </div>
   )
 }
@@ -413,7 +449,8 @@ function NotificationsView({ notifications, setNotifications, onNavigate }) {
 }
 
 export function TeacherDashboard({ activeTab = "Dashboard", onNavigate = () => {} }) {
-  const [requests, setRequests] = useTeacherSessionState("teacher-session-requests", initialRequests)
+  const { token, user } = useAuth()
+  const [requests, setRequests] = useState(initialRequests)
   const [content, setContent] = useTeacherSessionState("teacher-content", [
     { id: "sample-1", name: "Algorithms - Week 4 Notes.pdf", size: 1258291, type: "PDF", shared: true },
     { id: "sample-2", name: "Database Systems Revision.pptx", size: 2437120, type: "PPTX", shared: false },
@@ -424,9 +461,86 @@ export function TeacherDashboard({ activeTab = "Dashboard", onNavigate = () => {
   const pendingCount = requests.filter((request) => request.status === "Pending").length
   const [title, description] = headingByTab[activeTab] || headingByTab.Dashboard
 
-  const updateRequest = (id, status) => {
+  const loadSessionRequests = useCallback(async () => {
+    try {
+      const res = await api.teacher.getSessionRequests()
+      if (Array.isArray(res?.data)) {
+        const liveReqs = res.data.map(normalizeTeacherRequest)
+        setRequests(liveReqs.length > 0 ? liveReqs : initialRequests)
+      }
+    } catch {}
+  }, [])
+
+  useEffect(() => {
+    loadSessionRequests()
+    const interval = setInterval(loadSessionRequests, 10000)
+
+    let ws = null
+    if (token) {
+      ws = new WebSocket(getEventsWsUrl(token))
+      ws.onmessage = (event) => {
+        try {
+          const msg = JSON.parse(event.data)
+          if (msg.type === "session-request" && msg.request) {
+            const normalized = normalizeTeacherRequest(msg.request)
+            setRequests((current) => [
+              normalized,
+              ...current.filter((item) => item.id !== normalized.id && typeof item.id === "string"),
+            ])
+            setNotifications((current) => [
+              {
+                id: `notif-${Date.now()}`,
+                title: "New live session request",
+                detail: `${normalized.name} · ${normalized.topic} (${normalized.when})`,
+                time: "Just now",
+                unread: true,
+              },
+              ...current,
+            ])
+          } else if (msg.type === "session-request-updated" && msg.request) {
+            const normalized = normalizeTeacherRequest(msg.request)
+            setRequests((current) =>
+              current.map((item) => (item.id === normalized.id ? normalized : item)),
+            )
+          }
+        } catch {}
+      }
+    }
+
+    return () => {
+      clearInterval(interval)
+      if (ws) ws.close()
+    }
+  }, [loadSessionRequests, setNotifications, token])
+
+  const updateRequest = async (id, status) => {
     setRequests((current) => current.map((request) => request.id === id ? { ...request, status } : request))
     setNotifications((current) => [{ id: Date.now(), title: `Request ${status.toLowerCase()}`, detail: `You ${status.toLowerCase()} a session request.`, time: "Just now", unread: true }, ...current])
+    if (typeof id === "string" && id.startsWith("req-")) {
+      try {
+        await api.teacher.updateSessionRequestStatus(id, status)
+      } catch {}
+    }
+  }
+
+  const startLiveFromRequest = async (id, existingRoomCode = null) => {
+    if (existingRoomCode) {
+      onNavigate("Live Classes", { roomCode: existingRoomCode })
+      return
+    }
+    if (typeof id === "string" && id.startsWith("req-")) {
+      try {
+        const res = await api.teacher.startLiveFromRequest(id)
+        const { request, liveSession } = res.data
+        const normalized = normalizeTeacherRequest(request)
+        setRequests((current) =>
+          current.map((item) => (item.id === normalized.id ? normalized : item)),
+        )
+        onNavigate("Live Classes", { roomCode: liveSession.roomCode })
+        return
+      } catch {}
+    }
+    onNavigate("Live Classes")
   }
 
   const addRecommendation = (recommendation) => {
@@ -442,19 +556,26 @@ export function TeacherDashboard({ activeTab = "Dashboard", onNavigate = () => {
   }
 
   const headerActions = useMemo(() => activeTab === "Dashboard"
-    ? <Button className="gap-2" onClick={() => onNavigate("My Content")}><FileText className="size-4" /> Upload content</Button>
+    ? (
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" className="gap-2" onClick={() => onNavigate("Live Classes")}>Start live call</Button>
+          <Button className="gap-2" onClick={() => onNavigate("My Content")}><FileText className="size-4" /> Upload content</Button>
+        </div>
+      )
     : activeTab === "Session Requests"
       ? <Badge className="w-fit border-0 bg-amber-500/10 text-amber-700 dark:text-amber-300">{pendingCount} pending</Badge>
       : activeTab === "Recommendations"
         ? <Badge variant="secondary">{recommendationCount} invited</Badge>
         : null, [activeTab, onNavigate, pendingCount, recommendationCount])
 
+  if (activeTab === "Live Classes") return null
+
   return (
     <div className="mx-auto max-w-6xl space-y-6">
-      <TeacherHeading title={title} description={description}>{headerActions}</TeacherHeading>
-      {activeTab === "Dashboard" && <DashboardHome requests={requests} onNavigate={onNavigate} onUpdateRequest={updateRequest} />}
+      <TeacherHeading title={user?.name ? `Welcome back, ${user.name}` : title} description={description}>{headerActions}</TeacherHeading>
+      {activeTab === "Dashboard" && <DashboardHome requests={requests} onNavigate={onNavigate} onUpdateRequest={updateRequest} onStartLive={startLiveFromRequest} />}
       {activeTab === "My Content" && <ContentManager content={content} setContent={setContent} />}
-      {activeTab === "Session Requests" && <SessionRequests requests={requests} onUpdate={updateRequest} />}
+      {activeTab === "Session Requests" && <SessionRequests requests={requests} onUpdate={updateRequest} onStartLive={startLiveFromRequest} />}
       {activeTab === "Students" && <StudentsView />}
       {activeTab === "Recommendations" && <RecommendationsView onAddRecommendation={addRecommendation} />}
       {activeTab === "Reviews" && <ReviewsView />}

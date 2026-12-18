@@ -6,7 +6,7 @@ export const errorHandler = (err, req, res, next) => {
       success: false,
       status: 'error',
       message: err.code === 'LIMIT_FILE_SIZE'
-        ? 'File is too large. Maximum upload size is 10 MB.'
+        ? 'Uploaded file exceeds the maximum allowed size limit.'
         : err.message || 'File upload failed.',
     });
   }

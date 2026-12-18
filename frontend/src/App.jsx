@@ -43,6 +43,7 @@ export default function App() {
       <Route path="/knowledge-base" element={<ProtectedRoute allowedRoles={["student"]}><DashboardShell initialTab="Knowledge Base" /></ProtectedRoute>} />
       <Route path="/ai-quizzes" element={<ProtectedRoute allowedRoles={["student"]}><DashboardShell initialTab="AI Quizzes" /></ProtectedRoute>} />
       <Route path="/teachers" element={<ProtectedRoute allowedRoles={["student"]}><DashboardShell initialTab="Teachers" /></ProtectedRoute>} />
+      <Route path="/live-classes" element={<ProtectedRoute allowedRoles={["student"]}><DashboardShell initialTab="Live Classes" /></ProtectedRoute>} />
       <Route path="/study-groups" element={<ProtectedRoute allowedRoles={["student"]}><DashboardShell initialTab="Study Groups" /></ProtectedRoute>} />
       <Route path="/analytics" element={<ProtectedRoute allowedRoles={["student"]}><DashboardShell initialTab="Analytics" /></ProtectedRoute>} />
       <Route path="/achievements" element={<ProtectedRoute allowedRoles={["student"]}><DashboardShell initialTab="Achievements" /></ProtectedRoute>} />
@@ -51,6 +52,7 @@ export default function App() {
       <Route path="/teacher" element={<ProtectedRoute allowedRoles={["teacher"]}><DashboardShell initialTab="Dashboard" demoRole="teacher" /></ProtectedRoute>} />
       <Route path="/teacher/content" element={<ProtectedRoute allowedRoles={["teacher"]}><DashboardShell initialTab="My Content" demoRole="teacher" /></ProtectedRoute>} />
       <Route path="/teacher/session-requests" element={<ProtectedRoute allowedRoles={["teacher"]}><DashboardShell initialTab="Session Requests" demoRole="teacher" /></ProtectedRoute>} />
+      <Route path="/teacher/live-classes" element={<ProtectedRoute allowedRoles={["teacher"]}><DashboardShell initialTab="Live Classes" demoRole="teacher" /></ProtectedRoute>} />
       <Route path="/teacher/students" element={<ProtectedRoute allowedRoles={["teacher"]}><DashboardShell initialTab="Students" demoRole="teacher" /></ProtectedRoute>} />
       <Route path="/teacher/recommendations" element={<ProtectedRoute allowedRoles={["teacher"]}><DashboardShell initialTab="Recommendations" demoRole="teacher" /></ProtectedRoute>} />
       <Route path="/teacher/reviews" element={<ProtectedRoute allowedRoles={["teacher"]}><DashboardShell initialTab="Reviews" demoRole="teacher" /></ProtectedRoute>} />

@@ -164,3 +164,61 @@ export async function createChatCompletion({ system, user, json = false, maxToke
 
   throw lastError;
 }
+
+/**
+ * Transcribe a short spoken audio clip using Gemini multimodal audio understanding.
+ * Returns empty string if audio has no intelligible speech or Gemini is not configured.
+ */
+export async function transcribeAudioWithGemini({ buffer, mimeType = 'audio/webm' }) {
+  if (!config.googleApiKey || !buffer || buffer.length < 512) return '';
+
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+    config.geminiModel,
+  )}:generateContent?key=${encodeURIComponent(config.googleApiKey)}`;
+
+  const base64Audio = buffer.toString('base64');
+  const cleanMime = String(mimeType || 'audio/webm').split(';')[0].trim();
+
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    signal: AbortSignal.timeout(15000),
+    body: JSON.stringify({
+      contents: [
+        {
+          role: 'user',
+          parts: [
+            {
+              text: 'Transcribe the spoken words accurately in plain text. If there is only silence, background noise, or no clear speech, reply with an empty string.',
+            },
+            {
+              inlineData: {
+                mimeType: cleanMime,
+                data: base64Audio,
+              },
+            },
+          ],
+        },
+      ],
+      generationConfig: {
+        temperature: 0,
+        maxOutputTokens: 250,
+      },
+    }),
+  });
+
+  if (!response.ok) {
+    return '';
+  }
+
+  const result = await response.json();
+  const text = (result.candidates?.[0]?.content?.parts || [])
+    .map((p) => p.text || '')
+    .join('')
+    .trim();
+
+  if (!text || /^(silence|no speech|inaudible|\[silence\]|none|\.+)$/i.test(text)) {
+    return '';
+  }
+  return text;
+}
