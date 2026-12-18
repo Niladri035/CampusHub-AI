@@ -42,12 +42,15 @@ function matchesOriginRule(origin, rule) {
 
 const PROJECT_VERCEL_PREVIEW_REGEX =
   /^https:\/\/campus-hub(?:-[a-z0-9-]+)*-niladri-santras-projects-[a-z0-9]+\.vercel\.app$/i;
+const PROJECT_RENDER_FRONTEND_REGEX =
+  /^https:\/\/campushub-ai(?:-[a-z0-9-]+)*\.onrender\.com$/i;
 
 function isAllowedOrigin(origin) {
   if (!origin) return true;
   const normalizedOrigin = String(origin).trim().replace(/\/+$/, '');
   if (getAllowedOrigins().some((rule) => matchesOriginRule(normalizedOrigin, rule))) return true;
   if (PROJECT_VERCEL_PREVIEW_REGEX.test(normalizedOrigin)) return true;
+  if (PROJECT_RENDER_FRONTEND_REGEX.test(normalizedOrigin)) return true;
   if (process.env.NODE_ENV === 'production') return false;
 
   try {
