@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from "react"
+import { useState, useEffect } from "react"
 import { useRouter, usePathname } from "@/lib/router-compat"
 import {
   GraduationCap,
@@ -63,9 +63,6 @@ export function DashboardSidebar({
   const [theme, setTheme] = useState("system")
   const [menuOpen, setMenuOpen] = useState(false)
 
-  const triggerRef = useRef(null)
-  const contentRef = useRef(null)
-
   const handleThemeChange = (newTheme) => {
     setTheme(newTheme)
     if (typeof window === "undefined") return
@@ -82,41 +79,6 @@ export function DashboardSidebar({
       }
     }
   }
-
-  const handleTriggerClick = (e) => {
-    e.preventDefault()
-    e.stopPropagation()
-    setMenuOpen((prev) => !prev)
-  }
-
-  useEffect(() => {
-    if (!menuOpen) return
-
-    const handlePointerDown = (event) => {
-      const target = event.target
-      if (
-        triggerRef.current?.contains(target) ||
-        contentRef.current?.contains(target)
-      ) {
-        return
-      }
-      setMenuOpen(false)
-    }
-
-    const handleKeyDown = (event) => {
-      if (event.key === "Escape") {
-        setMenuOpen(false)
-      }
-    }
-
-    document.addEventListener("pointerdown", handlePointerDown)
-    document.addEventListener("keydown", handleKeyDown)
-
-    return () => {
-      document.removeEventListener("pointerdown", handlePointerDown)
-      document.removeEventListener("keydown", handleKeyDown)
-    }
-  }, [menuOpen])
 
   useEffect(() => {
     if (!mobileOpen) return
@@ -208,23 +170,21 @@ export function DashboardSidebar({
 
               {/* 3-Dot Dropdown Menu Trigger */}
               <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
-                <div ref={triggerRef} onClick={handleTriggerClick}>
-                  <DropdownMenuTrigger
-                    className="flex h-8 w-8 items-center justify-center rounded-full bg-[#F1F5F9] dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-primary"
-                    aria-label="Sidebar Menu Options"
-                  >
-                    <MoreVertical className="h-4 w-4 stroke-[2]" />
-                  </DropdownMenuTrigger>
-                </div>
+                <DropdownMenuTrigger
+                  type="button"
+                  className="flex h-8 w-8 items-center justify-center rounded-full bg-[#F1F5F9] dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                  aria-label="Sidebar Menu Options"
+                >
+                  <MoreVertical className="h-4 w-4 stroke-[2]" />
+                </DropdownMenuTrigger>
 
                 {/* Floating Dropdown Card */}
-                <div ref={contentRef}>
-                  <DropdownMenuContent
-                    align="end"
-                    side="bottom"
-                    sideOffset={4}
-                    className="w-56 rounded-2xl p-2 bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 shadow-2xl shadow-slate-900/15"
-                  >
+                <DropdownMenuContent
+                  align="end"
+                  side="bottom"
+                  sideOffset={4}
+                  className="w-56 rounded-2xl p-2 bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 shadow-2xl shadow-slate-900/15"
+                >
                     <DropdownMenuGroup className="space-y-0.5">
                       <DropdownMenuItem
                         onClick={() => {
@@ -301,8 +261,7 @@ export function DashboardSidebar({
                         Logout
                       </DropdownMenuItem>
                     </DropdownMenuGroup>
-                  </DropdownMenuContent>
-                </div>
+                </DropdownMenuContent>
               </DropdownMenu>
             </div>
 

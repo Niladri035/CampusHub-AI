@@ -24,6 +24,7 @@ const DEMO_ACCOUNTS = [
     name: "Aarav Sharma",
     identifier: "aarav.sharma@student.univ.edu",
     password: "Student@123",
+    description: "Learning dashboard, quizzes, study groups, and progress.",
     icon: GraduationCap,
   },
   {
@@ -32,6 +33,7 @@ const DEMO_ACCOUNTS = [
     name: "Dr. Meera Iyer",
     identifier: "m.iyer@faculty.univ.edu",
     password: "Teacher@123",
+    description: "Teaching dashboard, session requests, and student tools.",
     icon: Presentation,
   },
   {
@@ -40,6 +42,7 @@ const DEMO_ACCOUNTS = [
     name: "Rohan Verma",
     identifier: "r.verma@admin.univ.edu",
     password: "Admin@123",
+    description: "Platform overview, user management, and moderation.",
     icon: ShieldCheck,
   },
 ]
@@ -52,6 +55,8 @@ export default function LoginPage({ initialMode = "login" }) {
   const [googleClientId, setGoogleClientId] = useState(null)
 
   const [mode, setMode] = useState(initialMode)
+  const [selectedRole, setSelectedRole] = useState("student")
+  const [showRoleChooser, setShowRoleChooser] = useState(initialMode === "login")
   const [showPassword, setShowPassword] = useState(false)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [error, setError] = useState("")
@@ -73,6 +78,7 @@ export default function LoginPage({ initialMode = "login" }) {
 
   useEffect(() => {
     setMode(initialMode)
+    setShowRoleChooser(initialMode === "login")
     setError("")
   }, [initialMode])
 
@@ -200,6 +206,18 @@ export default function LoginPage({ initialMode = "login" }) {
     }
   }
 
+  const handleSelectedRoleRegister = () => {
+    setError("")
+    if (selectedRole === "admin") {
+      setError("Admin accounts cannot be self-registered. Please contact your administrator.")
+      return
+    }
+
+    setRegisterForm((current) => ({ ...current, role: selectedRole }))
+    setMode("register")
+    setShowRoleChooser(false)
+  }
+
   const handleRegisterSubmit = async (e) => {
     e.preventDefault()
     setError("")
@@ -239,9 +257,131 @@ export default function LoginPage({ initialMode = "login" }) {
 
   return (
     <DemoLayout>
+      {showRoleChooser ? (
+        <section className="w-full max-w-[820px] rounded-[28px] border border-white/70 bg-white px-6 py-8 text-slate-950 shadow-2xl shadow-sky-950/30 sm:px-10 sm:py-10">
+          <div className="mx-auto max-w-2xl text-center">
+            <span className="text-sm font-bold uppercase tracking-wide text-blue-700">
+              CampusHub Demo
+            </span>
+            <h1 className="mt-2 font-display text-3xl font-bold tracking-tight sm:text-4xl">
+              Choose your dashboard
+            </h1>
+            <p className="mt-3 text-sm leading-relaxed text-slate-600 sm:text-base">
+              Select a role, then continue. No credentials or account setup are required.
+            </p>
+          </div>
+
+          {error && (
+            <div
+              role="alert"
+              className="mt-5 rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm font-medium text-destructive"
+            >
+              {error}
+            </div>
+          )}
+
+          <div
+            role="radiogroup"
+            aria-label="Choose a dashboard role"
+            className="mt-7 grid gap-3 sm:grid-cols-3"
+          >
+            {DEMO_ACCOUNTS.map((account) => {
+              const Icon = account.icon
+              const selected = selectedRole === account.role
+
+              return (
+                <button
+                  key={account.role}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  disabled={isSubmitting}
+                  onClick={() => {
+                    setSelectedRole(account.role)
+                    setError("")
+                  }}
+                  className={`flex min-h-[214px] cursor-pointer flex-col items-start rounded-[22px] border p-5 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60 ${
+                    selected
+                      ? "border-blue-500 bg-blue-50 shadow-lg shadow-blue-900/10"
+                      : "border-sky-100 bg-sky-50/70 hover:border-sky-300 hover:bg-sky-50"
+                  }`}
+                >
+                  <span className="brand-gradient flex size-12 items-center justify-center rounded-2xl text-white shadow-md shadow-blue-900/20">
+                    <Icon className="size-5" aria-hidden="true" />
+                  </span>
+                  <span className="mt-4 text-lg font-bold">{account.label}</span>
+                  <span className="mt-1.5 text-sm leading-relaxed text-slate-600">
+                    {account.description}
+                  </span>
+                </button>
+              )
+            })}
+          </div>
+
+          <div className="mt-7 flex flex-col justify-center gap-3 sm:flex-row">
+            <button
+              type="button"
+              disabled={isSubmitting}
+              onClick={() => {
+                const account = DEMO_ACCOUNTS.find((item) => item.role === selectedRole)
+                if (account) handleDemoLogin(account)
+              }}
+              className="inline-flex h-12 cursor-pointer items-center justify-center gap-2 rounded-2xl bg-blue-700 px-6 text-sm font-semibold text-white shadow-md shadow-blue-900/20 transition-colors hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {isSubmitting ? (
+                <>
+                  <Loader2 className="size-4 animate-spin" />
+                  Signing in...
+                </>
+              ) : (
+                <>
+                  Login as {DEMO_ACCOUNTS.find((item) => item.role === selectedRole)?.label}
+                  <ArrowRight className="size-4" aria-hidden="true" />
+                </>
+              )}
+            </button>
+            <button
+              type="button"
+              disabled={isSubmitting}
+              onClick={handleSelectedRoleRegister}
+              className="inline-flex h-12 cursor-pointer items-center justify-center rounded-2xl border border-sky-200 bg-white px-6 text-sm font-semibold text-slate-900 transition-colors hover:border-blue-300 hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              Register as {DEMO_ACCOUNTS.find((item) => item.role === selectedRole)?.label}
+            </button>
+          </div>
+
+          <p className="mt-5 text-center text-xs text-slate-500">
+            Demo accounts are preloaded; no account setup is needed.{" "}
+            <button
+              type="button"
+              onClick={() => {
+                setMode("login")
+                setShowRoleChooser(false)
+                setError("")
+              }}
+              className="cursor-pointer font-semibold text-blue-700 underline-offset-4 hover:underline"
+            >
+              Use email and password
+            </button>
+          </p>
+        </section>
+      ) : (
       <section className="w-full max-w-4xl rounded-3xl border border-border/70 bg-card p-6 text-card-foreground shadow-2xl shadow-sky-950/30 sm:p-9">
         <div className="grid gap-8 lg:grid-cols-[1.15fr_0.85fr]">
           <div>
+            {initialMode === "login" && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMode("login")
+                  setShowRoleChooser(true)
+                  setError("")
+                }}
+                className="mb-4 cursor-pointer text-xs font-semibold text-primary hover:underline"
+              >
+                ← Choose a demo dashboard
+              </button>
+            )}
             <div className="flex items-center justify-between gap-4">
               <div>
                 <span className="text-xs font-semibold uppercase tracking-wider text-primary">
@@ -569,6 +709,7 @@ export default function LoginPage({ initialMode = "login" }) {
           </div>
         </div>
       </section>
+      )}
     </DemoLayout>
   )
 }
