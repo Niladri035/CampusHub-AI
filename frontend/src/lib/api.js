@@ -258,7 +258,7 @@ function demoFallback(endpoint, options = {}) {
 
   if (endpoint === "/doubt-solver") {
     return {
-      answer: "## Demo Offline Fallback\nThe backend API on `http://localhost:5000` is not running right now.\n\n- Start the backend server with `npm run dev:backend` to enable PDF upload, Pinecone RAG, and live web search.",
+      answer: `## Demo Offline Fallback\nThe backend API at \`${API_BASE}\` could not be reached right now.\n\n- Wait a few seconds if the server is waking up, or check your connection to enable PDF upload, Pinecone RAG, and live web search.`,
       sources: [{ title: "CampusHub Course Notes", subject: "Demo", page: 1, snippet: "Start the backend server to search your uploaded PDFs and course notes." }],
       webSources: [],
       followUps: [],
@@ -339,7 +339,7 @@ async function request(endpoint, options = {}) {
         return { success: true, message: "Logged out locally." };
       }
       if (endpoint.startsWith("/auth/") || endpoint === "/doubt-solver/upload-pdf") {
-        const offlineError = new Error("Unable to reach the backend server at http://localhost:5000. Start it with 'npm run dev:backend' and try again.");
+        const offlineError = new Error(`Unable to reach the backend server at ${API_BASE}. If deployed on Render free tier, wait 20-30s for it to wake up and try again.`);
         offlineError.status = 503;
         throw offlineError;
       }
