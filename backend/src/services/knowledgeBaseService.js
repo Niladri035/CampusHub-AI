@@ -8,6 +8,7 @@ import {
 } from '../data/persistence.js';
 import { createSeedResources } from '../data/seedData.js';
 import { ensureResourcesVectorIndexed, indexDocumentVectors } from './pineconeService.js';
+import { getKnowledgePdfBuffer, uploadKnowledgePdf } from './s3Service.js';
 
 const UPLOADS_DIR = fileURLToPath(new URL('../../data/uploads', import.meta.url));
 
@@ -40,11 +41,11 @@ function getUploadedPdfPath(pdfFileName) {
 }
 
 function publicResource(resource) {
-  const { content, _id, __v, resourceId, pdfFileName, ...metadata } = resource;
+  const { content, _id, __v, resourceId, pdfFileName, pdfS3Key, pdfS3Bucket, ...metadata } = resource;
   return {
     ...metadata,
     id: resource.id || resource.resourceId,
-    hasPdfFile: Boolean(getUploadedPdfPath(pdfFileName)),
+    hasPdfFile: Boolean(pdfS3Key || getUploadedPdfPath(pdfFileName)),
     size: `${Math.max(1, Math.ceil(Buffer.byteLength(content || '', 'utf8') / 1024))} KB`,
     indexed: true,
     coverage: 100,
@@ -78,10 +79,20 @@ export async function createResource({
   const id = `note-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
   let pdfFileName = null;
+  let pdfS3Key = null;
+  let pdfS3Bucket = null;
   if (pdfBuffer && Buffer.isBuffer(pdfBuffer)) {
     fs.mkdirSync(UPLOADS_DIR, { recursive: true });
     pdfFileName = `${id}.pdf`;
     fs.writeFileSync(path.join(UPLOADS_DIR, pdfFileName), pdfBuffer);
+
+    const s3Upload = await uploadKnowledgePdf({
+      resourceId: id,
+      buffer: pdfBuffer,
+      fileName: originalFileName || pdfFileName,
+    }).catch(() => ({ pdfS3Key: null, pdfS3Bucket: null }));
+    pdfS3Key = s3Upload.pdfS3Key;
+    pdfS3Bucket = s3Upload.pdfS3Bucket;
   }
 
   const resource = {
@@ -97,6 +108,8 @@ export async function createResource({
     content,
     originalFileName: originalFileName || null,
     pdfFileName,
+    pdfS3Key,
+    pdfS3Bucket,
   };
   await createResourceRecord(resource);
   if (!resourcesCache.some((r) => r.id === resource.id)) {
@@ -141,13 +154,41 @@ export async function getResourcePdfFile(id) {
   await ensureResourcesLoaded();
   const resource = resourcesCache.find((r) => (r.id || r.resourceId) === id);
   if (!resource) return null;
+
+  const fileName = resource.originalFileName || `${resource.title}.pdf`;
   const filePath = getUploadedPdfPath(resource.pdfFileName);
-  if (!filePath) return null;
-  return {
-    filePath,
-    fileName: resource.originalFileName || `${resource.title}.pdf`,
-    resource: publicResource(resource),
-  };
+  if (filePath) {
+    return {
+      filePath,
+      buffer: null,
+      fileName,
+      resource: publicResource(resource),
+    };
+  }
+
+  if (resource.pdfS3Key) {
+    const buffer = await getKnowledgePdfBuffer({
+      pdfS3Key: resource.pdfS3Key,
+      pdfS3Bucket: resource.pdfS3Bucket,
+    });
+    if (buffer) {
+      try {
+        fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+        const cacheName = resource.pdfFileName ? path.basename(resource.pdfFileName) : `${id}.pdf`;
+        fs.writeFileSync(path.join(UPLOADS_DIR, cacheName), buffer);
+      } catch {
+        // Non-fatal if local cache write fails
+      }
+      return {
+        filePath: null,
+        buffer,
+        fileName,
+        resource: publicResource(resource),
+      };
+    }
+  }
+
+  return null;
 }
 
 function tokenize(value) {

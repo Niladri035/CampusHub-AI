@@ -801,7 +801,10 @@ export const getStudentResourcePdfFile = async (req, res, next) => {
     const safeFileName = String(fileInfo.fileName || 'document.pdf').replace(/["\r\n]/g, '');
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `${disposition}; filename="${safeFileName}"`);
-    return res.sendFile(fileInfo.filePath);
+    if (fileInfo.filePath) {
+      return res.sendFile(fileInfo.filePath);
+    }
+    return res.send(fileInfo.buffer);
   } catch (error) {
     return next(error);
   }

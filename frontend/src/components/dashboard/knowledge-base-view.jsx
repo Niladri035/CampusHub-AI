@@ -159,17 +159,43 @@ export function KnowledgeBaseView({ initialSearch = "" }) {
     }
   }
 
+  const openInBrowser = async (resource) => {
+    setError("")
+    if (preview?.id === resource.id && preview?.pdfUrl) {
+      window.open(preview.pdfUrl, "_blank", "noopener,noreferrer")
+      return
+    }
+    const popup = window.open("about:blank", "_blank")
+    try {
+      const rawBlob = await api.student.fetchResourcePdfBlob(resource.id, false)
+      const pdfBlob = rawBlob.type === "application/pdf" ? rawBlob : new Blob([rawBlob], { type: "application/pdf" })
+      const url = URL.createObjectURL(pdfBlob)
+      if (popup && !popup.closed) {
+        popup.location.href = url
+      } else {
+        window.open(url, "_blank", "noopener,noreferrer")
+      }
+      setTimeout(() => URL.revokeObjectURL(url), 60000)
+    } catch (requestError) {
+      if (popup && !popup.closed) popup.close()
+      setError(requestError instanceof Error ? requestError.message : "Could not open PDF in browser.")
+    }
+  }
+
   const download = async (resource) => {
     setError("")
     try {
       if (resource.hasPdfFile) {
-        const blob = await api.student.fetchResourcePdfBlob(resource.id, true)
-        const url = URL.createObjectURL(blob)
+        const rawBlob = await api.student.fetchResourcePdfBlob(resource.id, true)
+        const pdfBlob = rawBlob.type === "application/pdf" ? rawBlob : new Blob([rawBlob], { type: "application/pdf" })
+        const url = URL.createObjectURL(pdfBlob)
         const anchor = document.createElement("a")
         anchor.href = url
         anchor.download = resource.originalFileName || `${resource.title}.pdf`
+        document.body.appendChild(anchor)
         anchor.click()
-        URL.revokeObjectURL(url)
+        anchor.remove()
+        setTimeout(() => URL.revokeObjectURL(url), 60000)
         setResources((current) =>
           current.map((item) =>
             item.id === resource.id ? { ...item, downloads: (item.downloads || 0) + 1 } : item,
@@ -184,8 +210,10 @@ export function KnowledgeBaseView({ initialSearch = "" }) {
       const anchor = document.createElement("a")
       anchor.href = url
       anchor.download = `${resource.title}.txt`
+      document.body.appendChild(anchor)
       anchor.click()
-      URL.revokeObjectURL(url)
+      anchor.remove()
+      setTimeout(() => URL.revokeObjectURL(url), 60000)
       setResources((current) =>
         current.map((item) =>
           item.id === resource.id ? { ...item, downloads: response.data.downloads } : item,
@@ -354,11 +382,17 @@ export function KnowledgeBaseView({ initialSearch = "" }) {
                       </Button>
                       <Button size="sm" variant="outline" disabled={previewLoading} onClick={() => showPreview(resource)}>
                         <Eye className="mr-1.5 size-3.5" />
-                        Preview
+                        {resource.hasPdfFile ? "View PDF" : "Preview"}
                       </Button>
+                      {resource.hasPdfFile && (
+                        <Button size="sm" variant="outline" onClick={() => openInBrowser(resource)}>
+                          <ExternalLink className="mr-1.5 size-3.5" />
+                          Open in Browser
+                        </Button>
+                      )}
                       <Button size="sm" onClick={() => download(resource)}>
                         <Download className="mr-1.5 size-3.5" />
-                        Download
+                        {resource.hasPdfFile ? "Download PDF" : "Download"}
                       </Button>
                     </div>
                   </div>
@@ -382,7 +416,7 @@ export function KnowledgeBaseView({ initialSearch = "" }) {
           onClick={closePreview}
         >
           <Card
-            className="flex max-h-[90vh] w-full max-w-5xl flex-col overflow-hidden shadow-2xl"
+            className="flex max-h-[92vh] w-full max-w-6xl flex-col overflow-hidden shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-card px-4 py-3 sm:px-5">
@@ -427,20 +461,15 @@ export function KnowledgeBaseView({ initialSearch = "" }) {
                 )}
 
                 {preview.pdfUrl && (
-                  <a
-                    href={preview.pdfUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-background px-2.5 text-xs font-medium text-foreground hover:bg-secondary"
-                  >
-                    <ExternalLink className="size-3.5" />
-                    <span className="hidden sm:inline">Open Tab</span>
-                  </a>
+                  <Button size="sm" variant="outline" onClick={() => openInBrowser(preview)}>
+                    <ExternalLink className="mr-1.5 size-3.5" />
+                    <span className="hidden sm:inline">Open in Browser</span>
+                  </Button>
                 )}
 
                 <Button size="sm" variant="outline" onClick={() => download(preview)}>
                   <Download className="mr-1.5 size-3.5" />
-                  Download
+                  {preview.pdfUrl ? "Download PDF" : "Download"}
                 </Button>
 
                 <Button size="icon" variant="ghost" aria-label="Close preview" onClick={closePreview}>
@@ -450,11 +479,11 @@ export function KnowledgeBaseView({ initialSearch = "" }) {
             </div>
 
             {preview.pdfUrl && previewMode === "pdf" ? (
-              <div className="flex-1 bg-muted/30">
+              <div className="flex-1 bg-slate-900/95">
                 <iframe
-                  src={`${preview.pdfUrl}#toolbar=1&navpanes=0`}
+                  src={`${preview.pdfUrl}#toolbar=1&navpanes=1&scrollbar=1&view=FitH`}
                   title={preview.title}
-                  className="h-[74vh] w-full border-0"
+                  className="h-[78vh] w-full border-0"
                 />
               </div>
             ) : (

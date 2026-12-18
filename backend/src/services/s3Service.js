@@ -179,3 +179,55 @@ export async function deleteStoredRecording(recording) {
     }
   }
 }
+
+/**
+ * Permanently upload an uploaded Knowledge Base PDF binary to AWS S3 (when configured).
+ */
+export async function uploadKnowledgePdf({ resourceId, buffer, fileName = 'document.pdf' }) {
+  const client = getS3Client();
+  if (!client || !buffer || !Buffer.isBuffer(buffer)) {
+    return { pdfS3Key: null, pdfS3Bucket: null };
+  }
+
+  const safeName = path.basename(String(fileName || 'document.pdf')).replace(/[^a-zA-Z0-9._-]/g, '_');
+  const s3Key = `knowledge-pdfs/${resourceId}-${safeName}`;
+
+  await client.send(
+    new PutObjectCommand({
+      Bucket: config.awsS3Bucket,
+      Key: s3Key,
+      Body: buffer,
+      ContentType: 'application/pdf',
+      Metadata: {
+        resourceId: String(resourceId),
+      },
+    }),
+  );
+
+  return {
+    pdfS3Key: s3Key,
+    pdfS3Bucket: config.awsS3Bucket,
+  };
+}
+
+/**
+ * Download a Knowledge Base PDF binary from AWS S3.
+ */
+export async function getKnowledgePdfBuffer({ pdfS3Key, pdfS3Bucket }) {
+  const client = getS3Client();
+  if (!client || !pdfS3Key) return null;
+
+  try {
+    const response = await client.send(
+      new GetObjectCommand({
+        Bucket: pdfS3Bucket || config.awsS3Bucket,
+        Key: pdfS3Key,
+      }),
+    );
+    if (!response?.Body) return null;
+    const bytes = await response.Body.transformToByteArray();
+    return Buffer.from(bytes);
+  } catch {
+    return null;
+  }
+}

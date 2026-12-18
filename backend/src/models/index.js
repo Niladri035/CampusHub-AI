@@ -124,6 +124,8 @@ const resourceSchema = new mongoose.Schema(
     content: { type: String, required: true },
     originalFileName: { type: String, default: null },
     pdfFileName: { type: String, default: null },
+    pdfS3Key: { type: String, default: null },
+    pdfS3Bucket: { type: String, default: null },
   },
   { timestamps: true },
 );
