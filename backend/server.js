@@ -25,13 +25,33 @@ function getAllowedOrigins() {
     .filter(Boolean);
 }
 
+function escapeRegex(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function matchesOriginRule(origin, rule) {
+  const normalizedOrigin = String(origin || '').trim().replace(/\/+$/, '');
+  const normalizedRule = String(rule || '').trim().replace(/\/+$/, '');
+  if (!normalizedRule) return false;
+  if (normalizedOrigin === normalizedRule) return true;
+  if (!normalizedRule.includes('*')) return false;
+
+  const pattern = new RegExp(`^${normalizedRule.split('*').map(escapeRegex).join('[^/]+')}$`, 'i');
+  return pattern.test(normalizedOrigin);
+}
+
+const PROJECT_VERCEL_PREVIEW_REGEX =
+  /^https:\/\/campus-hub(?:-[a-z0-9-]+)*-niladri-santras-projects-[a-z0-9]+\.vercel\.app$/i;
+
 function isAllowedOrigin(origin) {
   if (!origin) return true;
-  if (getAllowedOrigins().includes(origin)) return true;
+  const normalizedOrigin = String(origin).trim().replace(/\/+$/, '');
+  if (getAllowedOrigins().some((rule) => matchesOriginRule(normalizedOrigin, rule))) return true;
+  if (PROJECT_VERCEL_PREVIEW_REGEX.test(normalizedOrigin)) return true;
   if (process.env.NODE_ENV === 'production') return false;
 
   try {
-    const url = new URL(origin);
+    const url = new URL(normalizedOrigin);
     return url.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(url.hostname);
   } catch {
     return false;
