@@ -1,0 +1,94 @@
+import express from 'express';
+import cors from 'cors';
+import { config } from './src/config/index.js';
+import { ensurePersistenceInitialized } from './src/data/persistence.js';
+import { ensurePineconeIndex } from './src/services/pineconeService.js';
+import { ensureResourcesLoaded } from './src/services/knowledgeBaseService.js';
+import healthRoutes from './src/routes/healthRoutes.js';
+import authRoutes from './src/routes/authRoutes.js';
+import doubtSolverRoutes from './src/routes/doubtSolverRoutes.js';
+import studentRoutes from './src/routes/studentRoutes.js';
+import adminRoutes from './src/routes/adminRoutes.js';
+import { errorHandler } from './src/middleware/errorHandler.js';
+
+const app = express();
+
+function getAllowedOrigins() {
+  return String(config.clientOrigin || '')
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+}
+
+function isAllowedOrigin(origin) {
+  if (!origin) return true;
+  if (getAllowedOrigins().includes(origin)) return true;
+  if (process.env.NODE_ENV === 'production') return false;
+
+  try {
+    const url = new URL(origin);
+    return url.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(url.hostname);
+  } catch {
+    return false;
+  }
+}
+
+app.use(cors({
+  origin(origin, callback) {
+    callback(null, isAllowedOrigin(origin));
+  },
+}));
+app.use(express.json({ limit: '300kb' }));
+app.use((req, res, next) => {
+  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
+    const origin = req.get('origin');
+    if (origin && !isAllowedOrigin(origin)) {
+      return res.status(403).json({ success: false, message: 'Request origin is not allowed.' });
+    }
+  }
+  return next();
+});
+
+app.use('/api', healthRoutes);
+app.use('/api/auth', authRoutes);
+app.use('/api/doubt-solver', doubtSolverRoutes);
+app.use('/api/student', studentRoutes);
+app.use('/api/admin', adminRoutes);
+
+app.use('/api/*', (req, res) => {
+  res.status(404).json({
+    success: false,
+    message: `API endpoint ${req.method} ${req.originalUrl} was not found.`,
+  });
+});
+
+app.use(errorHandler);
+
+export async function initializeBackend() {
+  await ensurePersistenceInitialized();
+  await ensurePineconeIndex();
+  await ensureResourcesLoaded();
+}
+
+if (process.env.NODE_ENV !== 'test') {
+  ensurePersistenceInitialized()
+    .then(() => {
+      app.listen(config.port, () => {
+        console.log(`CampusHub API server running on port ${config.port}.`);
+      });
+      ensurePineconeIndex()
+        .then(() => ensureResourcesLoaded())
+        .then(() => {
+          console.log('Vector knowledge base indexed and ready.');
+        })
+        .catch((err) => {
+          console.warn('Background vector indexing warning:', err.message);
+        });
+    })
+    .catch((err) => {
+      console.error('Failed to initialize backend:', err);
+      process.exit(1);
+    });
+}
+
+export default app;
